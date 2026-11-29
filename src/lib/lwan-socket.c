@@ -39,7 +39,7 @@
 #include "sd-daemon.h"
 
 #ifdef __linux__
-LWAN_LAZY_GLOBAL(bool, is_reno_supported)
+LWAN_LAZY_GLOBAL(bool, is_bbr_supported)
 {
     FILE *allowed;
     bool supported = false;
@@ -48,7 +48,7 @@ LWAN_LAZY_GLOBAL(bool, is_reno_supported)
     if (allowed) {
         char line[4096];
         if (fgets(line, sizeof(line), allowed)) {
-            if (strstr(line, "reno"))
+            if (strstr(line, "bbr"))
                 supported = true;
         }
         fclose(allowed);
@@ -253,8 +253,8 @@ static int set_socket_options(const struct lwan *l, int fd)
     SET_SOCKET_OPTION_MAY_FAIL(SOL_TCP, TCP_DEFER_ACCEPT,
                                (int[]){(int)l->config.keep_alive_timeout});
 
-    if (is_reno_supported())
-        setsockopt(fd, IPPROTO_TCP, TCP_CONGESTION, "reno", 4);
+    if (is_bbr_supported())
+        setsockopt(fd, IPPROTO_TCP, TCP_CONGESTION, "bbr", 4);
 #else
     (void)l;
 #endif
