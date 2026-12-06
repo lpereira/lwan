@@ -128,6 +128,7 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
     const int n_evs = LWAN_MIN(1024, maxevents);
     struct kevent *evs = alloca(sizeof(*evs) * n_evs);
     struct epoll_event *ev = events;
+    struct epoll_event *cur = ev;
     struct timespec tmspec;
     int i, r;
 
@@ -143,31 +144,33 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
         struct kevent *kev = &evs[i];
 
         if (kev->ident != last) {
-            if (last != (uintptr_t)&epoll_no_event_marker)
+            if (last != (uintptr_t)&epoll_no_event_marker) {
+                cur = ev;
                 ev++;
+            }
 
-            ev->events = 0;
-            ev->data.ptr = kev->udata;
+            cur->events = 0;
+            cur->data.ptr = kev->udata;
         }
 
         if (kev->flags & EV_ERROR) {
-            ev->events |= EPOLLERR;
+            cur->events |= EPOLLERR;
         }
         if (kev->flags & EV_EOF) {
-            ev->events |= EPOLLRDHUP;
+            cur->events |= EPOLLRDHUP;
         }
         if (kev->filter == EVFILT_READ) {
-            ev->events |= EPOLLIN;
+            cur->events |= EPOLLIN;
         } else if (kev->filter == EVFILT_WRITE &&
                    kev->udata != &epoll_no_event_marker) {
-            ev->events |= EPOLLOUT;
-            ev->data.ptr = kev->udata;
+            cur->events |= EPOLLOUT;
+            cur->data.ptr = kev->udata;
         }
 
         last = kev->ident;
     }
 
-    return (int)(intptr_t)(ev - events);
+    return (int)(intptr_t)(cur - events);
 }
 #elif !defined(LWAN_HAVE_EPOLL)
 #error epoll() not implemented for this platform
