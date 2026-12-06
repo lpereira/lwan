@@ -125,12 +125,13 @@ static int kevent_ident_cmp(const void *ptr0, const void *ptr1)
 
 int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 {
+    const int n_evs = LWAN_MIN(1024, maxevents);
+    struct kevent *evs = alloca(sizeof(*evs) * n_evs);
     struct epoll_event *ev = events;
-    struct kevent *evs = alloca(sizeof(*evs) * LWAN_MIN(1024, maxevents));
     struct timespec tmspec;
     int i, r;
 
-    r = kevent(epfd, NULL, 0, evs, maxevents, to_timespec(&tmspec, timeout));
+    r = kevent(epfd, NULL, 0, evs, n_evs, to_timespec(&tmspec, timeout));
     if (UNLIKELY(r < 0)) {
         return -1;
     }
