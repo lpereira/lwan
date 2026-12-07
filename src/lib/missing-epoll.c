@@ -229,7 +229,7 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
         last = kev->ident;
     }
 
-    return (int)(intptr_t)(cur - events);
+    return (int)(intptr_t)(ev - events);
 }
 #elif !defined(LWAN_HAVE_EPOLL)
 #error epoll() not implemented for this platform
