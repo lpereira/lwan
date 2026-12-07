@@ -45,11 +45,15 @@ int epoll_create1(int flags)
         int flags;
 
         flags = fcntl(fd, F_GETFD);
-        if (flags < 0)
+        if (flags < 0) {
+            close(fd);
             return -1;
+        }
 
-        if (fcntl(fd, F_SETFD, flags | O_CLOEXEC) < 0)
+        if (fcntl(fd, F_SETFD, flags | O_CLOEXEC) < 0) {
+            close(fd);
             return -1;
+        }
     }
 
     return fd;
