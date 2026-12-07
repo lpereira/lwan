@@ -153,14 +153,14 @@ static int epoll_ctl_del(int epfd, int fd)
 
 int epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
 {
-    if (!event) {
-        errno = EFAULT;
-        return -1;
-    }
-
     switch (op) {
     case EPOLL_CTL_ADD:
     case EPOLL_CTL_MOD:
+        if (!event) {
+            errno = EFAULT;
+            return -1;
+        }
+
         return epoll_ctl_add_mod(epfd, op, fd, event);
 
     case EPOLL_CTL_DEL:
