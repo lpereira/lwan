@@ -58,51 +58,65 @@ int epoll_create1(int flags)
 
 static int epoll_no_event_marker;
 
-int epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
+static int epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
 {
     struct kevent ev;
+    int events = 0;
+    void *udata = event->data.ptr;
+    int flags = EV_ADD;
 
-    switch (op) {
-    case EPOLL_CTL_ADD:
-    case EPOLL_CTL_MOD: {
-        int events = 0;
-        void *udata = event->data.ptr;
-        int flags = EV_ADD;
-
-        if (event->events & EPOLLIN) {
-            events = EVFILT_READ;
-        } else if (event->events & EPOLLOUT) {
-            events = EVFILT_WRITE;
-        } else {
-            /* kqueue needs an event filter to track a file descriptor,
-             * but epoll doesn't. So create a fake one here and check for
-             * it when converting from kevents to epoll_events. */
-            events = EVFILT_WRITE;
-            udata = &epoll_no_event_marker;
-        }
-
-        if (event->events & EPOLLONESHOT)
-            flags |= EV_ONESHOT;
-        if (event->events & EPOLLET)
-            flags |= EV_CLEAR;
-
-        flags |= EV_ERROR; /* EPOLLERR is always set. */
-        flags |= EV_EOF;   /* EPOLLHUP is always set. */
-
-        EV_SET(&ev, fd, events, flags, 0, 0, udata);
-        break;
+    if (event->events & EPOLLIN) {
+        events = EVFILT_READ;
+    } else if (event->events & EPOLLOUT) {
+        events = EVFILT_WRITE;
+    } else {
+        /* kqueue needs an event filter to track a file descriptor,
+         * but epoll doesn't. So create a fake one here and check for
+         * it when converting from kevents to epoll_events. */
+        events = EVFILT_WRITE;
+        udata = &epoll_no_event_marker;
     }
 
-    case EPOLL_CTL_DEL:
-        EV_SET(&ev, fd, 0, EV_DELETE, 0, 0, 0);
-        break;
+    if (event->events & EPOLLONESHOT)
+        flags |= EV_ONESHOT;
+    if (event->events & EPOLLET)
+        flags |= EV_CLEAR;
 
-    default:
-        errno = EINVAL;
+    flags |= EV_ERROR; /* EPOLLERR is always set. */
+    flags |= EV_EOF;   /* EPOLLHUP is always set. */
+
+    EV_SET(&ev, fd, events, flags, 0, 0, udata);
+
+    return kevent(epfd, &ev, 1, NULL, 0, NULL);
+}
+
+static int epoll_ctl_del(int epfd, int fd)
+{
+    struct kevent kev;
+
+    EV_SET(&ev, fd, 0, EV_DELETE, 0, 0, 0);
+
+    return kevent(epfd, &ev, 1, NULL, 0, NULL);
+}
+
+int epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
+{
+    if (!event) {
+        errno = EFAULT;
         return -1;
     }
 
-    return kevent(epfd, &ev, 1, NULL, 0, NULL);
+    switch (op) {
+    case EPOLL_CTL_ADD:
+    case EPOLL_CTL_MOD:
+        return epoll_ctl_add_mod(epfd, op, fd, event);
+
+    case EPOLL_CTL_DEL:
+        return epoll_ctl_del(epfd, fd);
+    }
+
+    errno = EINVAL;
+    return -1;
 }
 
 static struct timespec *to_timespec(struct timespec *t, int ms)
