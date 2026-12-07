@@ -56,8 +56,6 @@ int epoll_create1(int flags)
 #endif
 }
 
-static int epoll_no_event_marker;
-
 static int
 epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
 {
@@ -79,7 +77,7 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
          * we don't actually care if it's writable or not.  In Lwan, this is
          * used to track suspended coroutines due to things like timers. */
         EV_SET(&evs[nevents++], fd, EVFILT_WRITE, flags | EV_DISABLE, 0, 0,
-               &epoll_no_event_marker);
+               udata);
         EV_SET(&evs[nevents++], fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0, 0,
                udata);
     } else {
@@ -204,18 +202,15 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 
     qsort(evs, (size_t)r, sizeof(struct kevent), kevent_ident_cmp);
 
-    uintptr_t last = (uintptr_t)&epoll_no_event_marker;
+    uintptr_t last = (uintptr_t)0xbebacafe;
     for (i = 0; i < r; i++) {
         struct kevent *kev = &evs[i];
 
         if (kev->ident != last) {
-            if (last != (uintptr_t)&epoll_no_event_marker) {
-                cur = ev;
-                ev++;
-            }
-
+            cur = ev;
             cur->events = 0;
             cur->data.ptr = kev->udata;
+            ev++;
         }
 
         if (kev->flags & EV_ERROR) {
@@ -226,10 +221,8 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
         }
         if (kev->filter == EVFILT_READ) {
             cur->events |= EPOLLIN;
-        } else if (kev->filter == EVFILT_WRITE &&
-                   kev->udata != &epoll_no_event_marker) {
+        } else if (kev->filter == EVFILT_WRITE) {
             cur->events |= EPOLLOUT;
-            cur->data.ptr = kev->udata;
         }
 
         last = kev->ident;
