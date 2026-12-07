@@ -88,15 +88,18 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
         EV_SET(&evs[nevents++], fd, EVFILT_WRITE, add_flags, 0, 0, udata);
         EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
     } else {
-        if (event->events & EPOLLIN) {
+        const bool in = event->events & EPOLLIN;
+        const bool out = event->events & EPOLLOUT;
+
+        if (in) {
             EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, 0, 0, udata);
-        } else if (op == EPOLL_CTL_MOD) {
+        } else if (op == EPOLL_CTL_MOD && !out) {
             EV_SET(&evs[nevents++], fd, EVFILT_WRITE, del_flags, 0, 0, udata);
         }
 
-        if (event->events & EPOLLOUT) {
+        if (out) {
             EV_SET(&evs[nevents++], fd, EVFILT_WRITE, add_flags, 0, 0, udata);
-        } else if (op == EPOLL_CTL_MOD) {
+        } else if (op == EPOLL_CTL_MOD && !in) {
             EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
         }
     }
@@ -108,6 +111,10 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
     for (int i = 0; i < r; i++) {
         if (evs_out[i].data) {
             if (evs[i].flags & EV_DELETE && evs_out[i].data == ENOENT) {
+                /* ENOENT is fine for EV_DELETE as we mostly use it to ensure
+                 * that a single filter is active for a particular file
+                 * descriptor, in order to implement similar semantics of epoll
+                 */
                 continue;
             }
 
