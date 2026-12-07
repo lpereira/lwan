@@ -440,7 +440,7 @@ int capset(struct __user_cap_header_struct *header,
     if (header->pid != 0)
         return -EINVAL;
     if (data->effective == 0 && data->permitted == 0)
-        return pledge("stdio rpath tmppath inet error", NULL);
+        return pledge("stdio rpath inet error", NULL);
 #else
     (void)header;
     (void)data;
