@@ -102,11 +102,13 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
         return r;
 
     for (int i = 0; i < r; i++) {
-        if (evs[i].flags & EV_DELETE) {
-            if (evs_out[i].data && evs_out[i].data != ENOENT) {
-                errno = evs_out[i].data;
-                return -1;
+        if (evs_out[i].data) {
+            if (evs[i].flags & EV_DELETE && evs_out[i].data == ENOENT) {
+                continue;
             }
+
+            errno = evs_out[i].data;
+            return -1;
         }
     }
 
