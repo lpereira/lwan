@@ -92,11 +92,39 @@ static int epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event
 
 static int epoll_ctl_del(int epfd, int fd)
 {
-    struct kevent kev;
+    /* kqueue considers registrations with different filters as different
+     * registrations, unlike epoll, so we need to remove both */
 
-    EV_SET(&ev, fd, 0, EV_DELETE, 0, 0, 0);
+    struct kevent evs[2];
+    struct kevent evs_out[2];
+    int r;
 
-    return kevent(epfd, &ev, 1, NULL, 0, NULL);
+    EV_SET(&evs[0], fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0, 0, NULL);
+    EV_SET(&evs[1], fd, EVFILT_WRITE, EV_DELETE | EV_RECEIPT, 0, 0, NULL);
+
+    r = kevent(epfd, evs, 2, evs_out, 2, NULL);
+    if (r < 0)
+        return r;
+
+    const int read_data = evs_out[0].data;
+    const int write_data = evs_out[1].data;
+
+    if (read_data == write_data && read_data == ENOENT) {
+        errno = ENOENT;
+        return -1;
+    }
+
+    if (read_data && read_data != ENOENT) {
+        errno = read_data;
+        return -1;
+    }
+
+    if (write_data && write_data != ENOENT) {
+        errno = write_data;
+        return -1;
+    }
+
+    return 0;
 }
 
 int epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)

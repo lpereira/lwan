@@ -184,6 +184,16 @@ if (LWAN_HAVE_SYS_EVENT)
 	)
 	check_function_exists(kqueue LWAN_HAVE_KQUEUE)
 	check_function_exists(kqueue1 LWAN_HAVE_KQUEUE1)
+
+       if (LWAN_HAVE_KQUEUE OR LWAN_HAVE_KQUEUE1)
+               check_c_source_compiles("#include <stdint.h>
+#include <sys/event.h>
+int main(void) { return EV_RECEIPT; }" LWAN_HAVE_EV_RECEIPT)
+
+               if (NOT LWAN_HAVE_EV_RECEIPT)
+                       message(FATAL_ERROR "system has kqueue but no EV_RECEIPT: this is unsupported")
+               endif ()
+       endif ()
 endif ()
 check_include_file(alloca.h LWAN_HAVE_ALLOCA_H)
 if (LWAN_HAVE_SYS_AUXV)
