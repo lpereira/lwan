@@ -66,7 +66,6 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
     struct kevent evs[2];
     struct kevent evs_out[2];
     int nevents = 0;
-    int events = 0;
     void *udata = event->data.ptr;
     int add_flags = EV_ADD | EV_RECEIPT;
     int del_flags = EV_DELETE | EV_RECEIPT;
@@ -88,19 +87,16 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
         EV_SET(&evs[nevents++], fd, EVFILT_WRITE, add_flags, 0, 0, udata);
         EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
     } else {
-        const bool in = event->events & EPOLLIN;
-        const bool out = event->events & EPOLLOUT;
-
-        if (in) {
+        if (event->events & EPOLLIN) {
             EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, 0, 0, udata);
-        } else if (op == EPOLL_CTL_MOD && !out) {
-            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, del_flags, 0, 0, udata);
+        } else if (op == EPOLL_CTL_MOD) {
+            EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
         }
 
-        if (out) {
+        if (event->events & EPOLLOUT) {
             EV_SET(&evs[nevents++], fd, EVFILT_WRITE, add_flags, 0, 0, udata);
-        } else if (op == EPOLL_CTL_MOD && !in) {
-            EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
+        } else if (op == EPOLL_CTL_MOD) {
+            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, del_flags, 0, 0, udata);
         }
     }
 
