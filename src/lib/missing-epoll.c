@@ -64,35 +64,36 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
     int nevents = 0;
     int events = 0;
     void *udata = event->data.ptr;
-    int flags = EV_ADD | EV_RECEIPT;
+    int add_flags = EV_ADD | EV_RECEIPT;
+    int del_flags = EV_DELETE | EV_RECEIPT;
     int r;
 
     if (event->events & EPOLLONESHOT)
-        flags |= EV_ONESHOT;
+        add_flags |= EV_ONESHOT;
     if (event->events & EPOLLET)
-        flags |= EV_CLEAR;
+        add_flags |= EV_CLEAR;
+    if (op == EPOLL_CTL_MOD)
+        add_flags |= EV_ENABLE; /* EV_DISABLE might have been used before */
 
     if ((event->events & (EPOLLIN | EPOLLOUT)) == 0) {
         /* Just track the file descriptor if it's closed or an error happens;
          * we don't actually care if it's writable or not.  In Lwan, this is
          * used to track suspended coroutines due to things like timers. */
-        EV_SET(&evs[nevents++], fd, EVFILT_WRITE, flags | EV_DISABLE, 0, 0,
-               udata);
-        EV_SET(&evs[nevents++], fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0, 0,
-               udata);
+        add_flags &= ~EV_ENABLE;
+        add_flags |= EV_DISABLE;
+        EV_SET(&evs[nevents++], fd, EVFILT_WRITE, add_flags, 0, 0, udata);
+        EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
     } else {
         if (event->events & EPOLLIN) {
-            EV_SET(&evs[nevents++], fd, EVFILT_READ, flags, 0, 0, udata);
-        } else {
-            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, EV_DELETE | EV_RECEIPT, 0,
-                   0, udata);
+            EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, 0, 0, udata);
+        } else if (op == EPOLL_CTL_MOD) {
+            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, del_flags, 0, 0, udata);
         }
 
         if (event->events & EPOLLOUT) {
-            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, flags, 0, 0, udata);
-        } else {
-            EV_SET(&evs[nevents++], fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0,
-                   0, udata);
+            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, add_flags, 0, 0, udata);
+        } else if (op == EPOLL_CTL_MOD) {
+            EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
         }
     }
 
