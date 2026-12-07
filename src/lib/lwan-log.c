@@ -143,7 +143,10 @@ static inline char *strerror_thunk_r(int error_number, char *buffer, size_t len)
 
 #ifndef NDEBUG
 
-LWAN_LAZY_THREAD_LOCAL(long, gettid_cached) { return gettid(); }
+LWAN_LAZY_THREAD_LOCAL(unsigned long, gettid_cached)
+{
+    return (unsigned long)gettid();
+}
 
 LWAN_LAZY_THREAD_LOCAL(const char *, get_thread_emoji)
 {
@@ -184,7 +187,7 @@ void lwan_syslog_log_out(
     const char *file,
     const int line,
     const char *func,
-    const long tid,
+    const unsigned long tid,
 #endif
     enum lwan_log_type type,
     int saved_errno,
@@ -199,8 +202,8 @@ void lwan_syslog_log_out(
                                        sizeof(syslog_buffer));
 
 #ifndef NDEBUG
-    if (!lwan_strbuf_append_printf(&buf, "%ld %s:%d %s() ", tid,
-                                   basename(strdupa(file)), line, func))
+    if (!lwan_strbuf_append_printf(&buf, "%llu %s:%d %s() ",
+                                   tid, basename(strdupa(file)), line, func))
         goto out;
 #endif
 
@@ -261,11 +264,11 @@ static void log_out(
         if (LIKELY(use_emojis))
             printf("%s ", get_thread_emoji());
         else
-            printf(FORMAT_WITH_COLOR("%ld ", "32;1"), gettid_cached());
+            printf(FORMAT_WITH_COLOR("%lu ", "32;1"), gettid_cached());
         printf(FORMAT_WITH_COLOR("%s:%d ", "3"), base_name, line);
         printf(FORMAT_WITH_COLOR("%s() ", "33"), func);
     } else {
-        printf("%ld %s:%d %s() ", gettid_cached(), base_name, line, func);
+        printf("%lu %s:%d %s() ", gettid_cached(), base_name, line, func);
     }
 #endif
 
