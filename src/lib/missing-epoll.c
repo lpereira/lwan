@@ -58,43 +58,66 @@ int epoll_create1(int flags)
 
 static int epoll_no_event_marker;
 
-static int epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
+static int
+epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
 {
-    struct kevent ev;
+    struct kevent evs[2];
+    struct kevent evs_out[2];
+    int nevents = 0;
     int events = 0;
     void *udata = event->data.ptr;
-    int flags = EV_ADD;
-
-    if (event->events & EPOLLIN) {
-        events = EVFILT_READ;
-    } else if (event->events & EPOLLOUT) {
-        events = EVFILT_WRITE;
-    } else {
-        /* kqueue needs an event filter to track a file descriptor,
-         * but epoll doesn't. So create a fake one here and check for
-         * it when converting from kevents to epoll_events. */
-        events = EVFILT_WRITE;
-        udata = &epoll_no_event_marker;
-    }
+    int flags = EV_ADD | EV_RECEIPT;
+    int r;
 
     if (event->events & EPOLLONESHOT)
         flags |= EV_ONESHOT;
     if (event->events & EPOLLET)
         flags |= EV_CLEAR;
 
-    flags |= EV_ERROR; /* EPOLLERR is always set. */
-    flags |= EV_EOF;   /* EPOLLHUP is always set. */
+    if ((event->events & (EPOLLIN | EPOLLOUT)) == 0) {
+        /* Just track the file descriptor if it's closed or an error happens;
+         * we don't actually care if it's writable or not.  In Lwan, this is
+         * used to track suspended coroutines due to things like timers. */
+        EV_SET(&evs[nevents++], fd, EVFILT_WRITE, flags | EV_DISABLE, 0, 0,
+               &epoll_no_event_marker);
+        EV_SET(&evs[nevents++], fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0, 0,
+               udata);
+    } else {
+        if (event->events & EPOLLIN) {
+            EV_SET(&evs[nevents++], fd, EVFILT_READ, flags, 0, 0, udata);
+        } else {
+            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, EV_DELETE | EV_RECEIPT, 0,
+                   0, udata);
+        }
 
-    EV_SET(&ev, fd, events, flags, 0, 0, udata);
+        if (event->events & EPOLLOUT) {
+            EV_SET(&evs[nevents++], fd, EVFILT_WRITE, flags, 0, 0, udata);
+        } else {
+            EV_SET(&evs[nevents++], fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0,
+                   0, udata);
+        }
+    }
 
-    return kevent(epfd, &ev, 1, NULL, 0, NULL);
+    r = kevent(epfd, evs, nevents, evs_out, nevents, NULL);
+    if (r < 0)
+        return r;
+
+    for (int i = 0; i < r; i++) {
+        if (evs[i].flags & EV_DELETE) {
+            if (evs_out[i].data && evs_out[i].data != ENOENT) {
+                errno = evs_out[i].data;
+                return -1;
+            }
+        }
+    }
+
+    return 0;
 }
 
 static int epoll_ctl_del(int epfd, int fd)
 {
     /* kqueue considers registrations with different filters as different
      * registrations, unlike epoll, so we need to remove both */
-
     struct kevent evs[2];
     struct kevent evs_out[2];
     int r;
