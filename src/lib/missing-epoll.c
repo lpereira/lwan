@@ -202,13 +202,9 @@ static int kevent_ident_cmp(const void *ptr0, const void *ptr1)
 
 int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 {
-    if (UNLIKELY(maxevents < 0)) {
-        errno = -EINVAL;
+    if (UNLIKELY(maxevents <= 0)) {
+        errno = EINVAL;
         return -1;
-    }
-    if (UNLIKELY(maxevents == 0)) {
-        errno = 0;
-        return 0;
     }
 
     const int n_evs = LWAN_MIN(1024, maxevents);
