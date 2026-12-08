@@ -20,7 +20,7 @@ import logging
 
 ROOT_SRC_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), '..', '..'))
 
-BUILD_DIR = './build'
+BUILD_DIR = os.path.join(ROOT_SRC_DIR, 'build')
 for arg in sys.argv[1:]:
   if not arg.startswith('-') and os.path.exists(arg):
     BUILD_DIR = arg
@@ -68,8 +68,9 @@ class LwanTest(unittest.TestCase):
       shutil.copyfile(file_to_copy, base)
       self.files_to_remove.append(base)
 
-    open('htpasswd', 'w').close()
-    self.files_to_remove.append('htpasswd')
+    htpasswd_path = os.path.join(BUILD_DIR, 'htpasswd')
+    open(htpasswd_path, 'w').close()
+    self.files_to_remove.append(htpasswd_path)
 
     try:
       os.symlink(os.path.join(ROOT_SRC_DIR, 'wwwroot'), os.path.join(BUILD_DIR, 'wwwroot'))
@@ -189,6 +190,9 @@ class TestTWFB(LwanTest):
     assertMultipleQueriesValid(r, 1)
 
 class TestPost(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_will_it_blend(self):
     r = requests.post('http://127.0.0.1:8080/post/blend', json={'will-it-blend': True})
     self.assertHttpResponseValid(r, 200, 'application/json')
@@ -230,6 +234,9 @@ class TestPost(LwanTest):
 
 
 class TestFileServing(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_mime_type_is_correct(self):
     table = (
       ('/', 'text/html'),
@@ -445,6 +452,9 @@ class TestFileServing(LwanTest):
     self.assertEqual(r.headers['location'], '/icons/')
 
 class TestRedirect(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_redirect_default(self):
     r = requests.get('http://127.0.0.1:8080/elsewhere', allow_redirects=False)
 
@@ -460,6 +470,9 @@ class TestRedirect(LwanTest):
     self.assertEqual(r.headers['location'], 'http://lwan.ws')
 
 class TestRewrite(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_conditional_rewrite_with_cookie(self):
     for key in ('style', 'something-else', ''):
       for value in ('dark', 'dork', '', None):
@@ -516,6 +529,9 @@ class TestRewrite(LwanTest):
     self.assertEqual(r.text, 'Hello, rewritten42!')
 
 class SocketTest(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   class WrappedSock:
     def __init__(self, sock):
       self._wrapped_sock = sock
@@ -556,6 +572,9 @@ class SocketTest(LwanTest):
 
 
 class TestMinimalRequests(SocketTest):
+  def setUp(self):
+    super().setUp()
+
   def assertHttpCode(self, sock, code):
     contents = sock.recv(128)
 
@@ -574,6 +593,9 @@ class TestMinimalRequests(SocketTest):
 
 
 class TestMalformedRequests(SocketTest):
+  def setUp(self):
+    super().setUp()
+
   def assertHttpCode(self, sock, code):
     contents = sock.recv(128)
 
@@ -626,6 +648,9 @@ class TestMalformedRequests(SocketTest):
       pass
 
 class TestChunkedEncoding(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_chunked_encoding(self):
     r = requests.get('http://localhost:8080/chunked')
     self.assertResponsePlain(r)
@@ -638,6 +663,9 @@ class TestChunkedEncoding(LwanTest):
       'Last chunk\n')
 
 class TestLua(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_brew_coffee(self):
     r = requests.get('http://127.0.0.1:8080/lua/brew_coffee')
 
@@ -681,6 +709,9 @@ class TestLua(LwanTest):
 
 
 class TestAuthentication(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   class TempHtpasswd:
     def __init__(self, users):
       self._users = users
@@ -719,6 +750,9 @@ class TestAuthentication(LwanTest):
 
 
 class TestQueryString(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_query_string(self):
     r = requests.get('http://localhost:8080/get-query-string')
     self.assertEqual(r.status_code, 400)
@@ -739,6 +773,9 @@ class TestQueryString(LwanTest):
 
 
 class TestHelloWorld(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_request_id(self):
     all_request_ids = set()
     for i in range(20):
@@ -940,6 +977,9 @@ class TestCache(LwanTest):
 
 
 class TestHeaderParsing(SocketTest):
+  def setUp(self):
+    super().setUp()
+
   def test_check_for_crlf(self):
     # https://github.com/lpereira/lwan/issues/368
     req = '''GET /hello HTTP/1.1\r\nHost: a\rXContent-Length: 31\r\n\r\nGET /evil HTTP/1.1\r\nHost: a\r\n\r\n'''
@@ -950,6 +990,9 @@ class TestHeaderParsing(SocketTest):
       self.assertTrue(response.startswith('HTTP/1.1 400 Bad request'))
 
 class TestProxyProtocolRequests(SocketTest):
+  def setUp(self):
+    super().setUp()
+
   def test_proxy_version1(self):
     proxy = "PROXY TCP4 192.168.242.221 192.168.242.242 56324 31337\r\n"
     req = '''GET /proxy HTTP/1.1\r
@@ -981,6 +1024,9 @@ Host: 192.168.0.11\r\n\r\n'''
         self.assertTrue('X-Proxy: 1.2.3.4' in response)
 
 class TestPipelinedRequests(SocketTest):
+  def setUp(self):
+    super().setUp()
+
   def test_pipelined_requests(self):
     response_separator = re.compile('\r\n\r\n')
     names = ['name%04x' % x for x in range(256)]
@@ -1008,6 +1054,9 @@ Accept: text/plain,text/html;q=0.9,application/xhtml+xml;q=0.9,application/xml;q
 
 
 class TestArtificialResponse(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_brew_coffee(self):
     r = requests.get('http://127.0.0.1:8080/brew-coffee')
 
@@ -1015,6 +1064,9 @@ class TestArtificialResponse(LwanTest):
 
 
 class TestSleep(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_sleep(self):
     now = time.time()
     requests.get('http://127.0.0.1:8080/sleep?ms=1500')
@@ -1024,6 +1076,9 @@ class TestSleep(LwanTest):
 
 
 class TestRequest(LwanTest):
+  def setUp(self):
+    super().setUp()
+
   def test_custom_header_exists(self):
     h = {'Marco': 'Polo'}
     r = requests.get('http://127.0.0.1:8080/customhdr?hdr=Marco', headers = h)
