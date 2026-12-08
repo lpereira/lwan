@@ -188,7 +188,9 @@ LWAN_CONSTRUCTOR(detect_crc32, 65534)
 }
 #endif
 
-static void free_key_value_noop(void *unused) {}
+static void free_key_value_noop(void *unused) {
+    (void)unused;
+}
 
 struct hash *hash_custom_new(uint32_t (*hash)(const void *key),
                              bool (*key_equal)(const void *k1, const void *k2),

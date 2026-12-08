@@ -1084,9 +1084,7 @@ turn_timer_wheel(struct timeout_queue *tq, struct lwan_thread *t, int epoll_fd)
 }
 
 static bool accept_waiting_clients(const struct lwan_thread *t,
-                                   const struct lwan_connection *listen_socket,
-                                   coro_context *switcher,
-                                   struct timeout_queue *tq)
+                                   const struct lwan_connection *listen_socket)
 {
     const uint32_t read_events = conn_flags_to_epoll_events(CONN_EVENTS_READ);
     struct lwan_connection *conns = t->lwan->conns;
@@ -1304,7 +1302,7 @@ static void *thread_io_loop(void *data)
 
                 assert(conn->flags & CONN_LISTENER);
 
-                if (LIKELY(accept_waiting_clients(t, conn, &switcher, &tq)))
+                if (LIKELY(accept_waiting_clients(t, conn)))
                     continue;
 
                 close(epoll_fd);

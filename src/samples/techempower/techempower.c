@@ -288,7 +288,8 @@ struct db_json_cached {
 };
 
 static struct cache_entry *cached_queries_new(const void *keyptr,
-                                              void *context,
+                                              void *context
+                                              __attribute__((unused)),
                                               void *create_ctx
                                               __attribute__((unused)))
 {
@@ -316,7 +317,8 @@ static struct cache_entry *cached_queries_new(const void *keyptr,
     return (struct cache_entry *)entry;
 }
 
-static void cached_queries_free(struct cache_entry *entry, void *context)
+static void cached_queries_free(struct cache_entry *entry,
+                                void *context __attribute__((unused)))
 {
     free(entry);
 }

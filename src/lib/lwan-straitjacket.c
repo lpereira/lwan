@@ -401,12 +401,42 @@ static inline bool lwan_landlock_available(void) {
 static inline bool lwan_landlock_available(void) { return false; }
 bool lwan_landlock_enforce(void) { return false; }
 
-bool lwan_straitjacket_allow_bind(int port) { return true; }
-bool lwan_straitjacket_allow_connect(int port) { return true; }
-bool lwan_straitjacket_allow_dirfd_ro(int fd) { return true; }
-bool lwan_straitjacket_allow_dirfd_rw(int fd) { return true; }
-bool lwan_straitjacket_allow_dir_path_ro(const char *path) { return true; }
-bool lwan_straitjacket_allow_dir_path_rw(const char *path) { return true; }
+bool lwan_straitjacket_allow_bind(int port)
+{
+    (void)port;
+    return true;
+}
+
+bool lwan_straitjacket_allow_connect(int port)
+{
+    (void)port;
+    return true;
+}
+
+bool lwan_straitjacket_allow_dirfd_ro(int fd)
+{
+    (void)fd;
+    return true;
+}
+
+bool lwan_straitjacket_allow_dirfd_rw(int fd)
+{
+    (void)fd;
+    return true;
+}
+
+bool lwan_straitjacket_allow_dir_path_ro(const char *path)
+{
+    (void)path;
+    return true;
+}
+
+bool lwan_straitjacket_allow_dir_path_rw(const char *path)
+{
+    (void)path;
+    return true;
+}
+
 #endif /* LWAN_HAVE_LANDLOCK */
 
 #ifdef __linux__

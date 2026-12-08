@@ -34,7 +34,9 @@ struct lwan_trie_leaf {
     struct lwan_trie_leaf *next;
 };
 
-static void free_node_noop(void *unused) {}
+static void free_node_noop(void *unused) {
+    (void)unused;
+}
 
 bool lwan_trie_init(struct lwan_trie *trie, void (*free_node)(void *data))
 {

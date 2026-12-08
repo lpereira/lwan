@@ -179,8 +179,8 @@ static void op_halt(union forth_inst *inst __attribute__((unused)),
 }
 
 static void op_eval_code(union forth_inst *inst __attribute__((unused)),
-                         double *d_stack,
-                         struct forth_vars *vars)
+                         double *d_stack __attribute__((unused)),
+                         struct forth_vars *vars __attribute__((unused)))
 {
     lwan_log_critical("eval_code instruction executed after inlining");
     __builtin_unreachable();

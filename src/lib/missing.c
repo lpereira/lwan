@@ -624,5 +624,9 @@ void set_vma_anon_name(const void *ptr, size_t size, const char *name)
     int saved_errno = errno;
     prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, (unsigned long)ptr, size, name);
     errno = saved_errno;
+#else
+    (void)ptr;
+    (void)size;
+    (void)name;
 #endif
 }
