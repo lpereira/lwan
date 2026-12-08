@@ -482,7 +482,7 @@ int statfs(const char *path, struct statfs *buf)
     (void)path;
     (void)buf;
 
-    *errno = ENOSYS;
+    errno = ENOSYS;
     return -1;
 }
 #endif
