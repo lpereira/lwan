@@ -118,7 +118,7 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
                 continue;
             }
 
-            errno = evs_out[i].data;
+            errno = (int)evs_out[i].data;
             return -1;
         }
     }
@@ -141,8 +141,8 @@ static int epoll_ctl_del(int epfd, int fd)
     if (r < 0)
         return r;
 
-    const int read_data = evs_out[0].data;
-    const int write_data = evs_out[1].data;
+    const int read_data = (int)evs_out[0].data;
+    const int write_data = (int)evs_out[1].data;
 
     if (read_data == write_data && read_data == ENOENT) {
         errno = ENOENT;
@@ -208,7 +208,7 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
     }
 
     const int n_evs = LWAN_MIN(1024, maxevents);
-    struct kevent *evs = alloca(sizeof(*evs) * n_evs);
+    struct kevent *evs = alloca(sizeof(*evs) * (size_t)n_evs);
     struct epoll_event *ev = events;
     struct epoll_event *cur = ev;
     struct timespec tmspec;
