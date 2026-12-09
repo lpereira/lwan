@@ -75,17 +75,21 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
         add_flags |= EV_ONESHOT;
     if (event->events & EPOLLET)
         add_flags |= EV_CLEAR;
-    if (op == EPOLL_CTL_MOD)
-        add_flags |= EV_ENABLE; /* EV_DISABLE might have been used before */
 
     if ((event->events & (EPOLLIN | EPOLLOUT)) == 0) {
-        /* Just track the file descriptor if it's closed or an error happens;
-         * we don't actually care if it's writable or not.  In Lwan, this is
-         * used to track suspended coroutines due to things like timers. */
-        add_flags &= ~EV_ENABLE;
-        add_flags |= EV_DISABLE;
-        EV_SET(&evs[nevents++], fd, EVFILT_WRITE, add_flags, 0, 0, udata);
-        EV_SET(&evs[nevents++], fd, EVFILT_READ, del_flags, 0, 0, udata);
+        /* Just track the file descriptor if it's closed or an error
+         * happens; we don't actually care if it's writable or not.  This is
+         * used to track suspended coroutines (due to things like timers or
+         * async/await).
+         *
+         * To ensure that we don't process any event if something is
+         * received when this file descriptor is in this particular state,
+         * set the low water mark (NOTE_LOWAT) to an impossibly large value
+         * (INT_MAX); this will still allow kqueue to notify us when sockets
+         * are closed or errors happen, though.  */
+        EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, NOTE_LOWAT, INT_MAX,
+               udata);
+        EV_SET(&evs[nevents++], fd, EVFILT_WRITE, del_flags, 0, 0, udata);
     } else {
         if (event->events & EPOLLIN) {
             EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, 0, 0, udata);
