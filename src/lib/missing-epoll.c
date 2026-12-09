@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/epoll.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -60,6 +61,13 @@ int epoll_create1(int flags)
 #endif
 }
 
+static bool
+is_socket(int fd)
+{
+    struct stat st;
+    return fstat(fd, &st) < 0 ? false : !!S_ISSOCK(st.st_mode);
+}
+
 static int
 epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
 {
@@ -80,15 +88,23 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
         /* Just track the file descriptor if it's closed or an error
          * happens; we don't actually care if it's writable or not.  This is
          * used to track suspended coroutines (due to things like timers or
-         * async/await).
-         *
-         * To ensure that we don't process any event if something is
-         * received when this file descriptor is in this particular state,
-         * set the low water mark (NOTE_LOWAT) to an impossibly large value
-         * (INT_MAX); this will still allow kqueue to notify us when sockets
-         * are closed or errors happen, though.  */
-        EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, NOTE_LOWAT, INT_MAX,
-               udata);
+         * async/await). */
+        if (is_socket(fd)) {
+            /* To ensure that we don't process any event if something is
+             * received when this file descriptor is in this particular
+             * state, set the low water mark (NOTE_LOWAT) to an impossibly
+             * large value (INT_MAX); this will still allow kqueue to notify
+             * us when sockets are closed or errors happen, though.  */
+            EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, NOTE_LOWAT,
+                   INT_MAX, udata);
+        } else {
+            /* We don't use NOTE_LOWAT for anything that's not a socket
+             * because that's not mentioned in the man pages for EVFILT_READ
+             * in OpenBSD and FreeBSD -- and we don't really know if this
+             * would error out or be ignored.  Let's just hope that the
+             * layer above this shim handles events from this fd correctly. */
+            EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, 0, 0, udata);
+        }
         EV_SET(&evs[nevents++], fd, EVFILT_WRITE, del_flags, 0, 0, udata);
     } else {
         if (event->events & EPOLLIN) {
