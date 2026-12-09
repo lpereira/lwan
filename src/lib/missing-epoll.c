@@ -86,7 +86,7 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
 
     if ((event->events & (EPOLLIN | EPOLLOUT)) == 0) {
         /* Just track the file descriptor if it's closed or an error
-         * happens; we don't actually care if it's writable or not.  This is
+         * happens; we don't actually care if it's readable or not.  This is
          * used to track suspended coroutines (due to things like timers or
          * async/await). */
         if (is_socket(fd)) {
@@ -101,8 +101,8 @@ epoll_ctl_add_mod(int epfd, int op, int fd, struct epoll_event *event)
             /* We don't use NOTE_LOWAT for anything that's not a socket
              * because that's not mentioned in the man pages for EVFILT_READ
              * in OpenBSD and FreeBSD -- and we don't really know if this
-             * would error out or be ignored.  Let's just hope that the
-             * layer above this shim handles events from this fd correctly. */
+             * would error out or be ignored.  This case isn't really used
+             * by Lwan anyway, so it should be fine. */
             EV_SET(&evs[nevents++], fd, EVFILT_READ, add_flags, 0, 0, udata);
         }
         EV_SET(&evs[nevents++], fd, EVFILT_WRITE, del_flags, 0, 0, udata);
