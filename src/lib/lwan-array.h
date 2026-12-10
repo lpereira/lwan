@@ -154,4 +154,14 @@ struct lwan_array *coro_lwan_array_new(struct coro *coro,
         const struct array_type_ *array)                                       \
     {                                                                          \
         return array->base.elements;                                           \
+    }                                                                          \
+    __attribute__((unused)) static inline void array_type_##_swap_and_remove(  \
+        struct array_type_ *array, size_t index)                               \
+    {                                                                          \
+        if (array->base.elements) {                                            \
+            assert(index < array->base.elements);                              \
+            array->base.elements--;                                            \
+            element_type_ *elements = array->base.base;                        \
+            elements[index] = elements[array->base.elements];                  \
+        }                                                                      \
     }
