@@ -299,7 +299,8 @@ int lwan_sendfile_fd(struct lwan_request *request,
 
     if (!count) {
         /* FreeBSD sendfile() won't send the headers when count is 0. Why? */
-        return lwan_send_fd(request, out_fd, header, header_len, 0);
+        ssize_t r = lwan_send_fd(request, out_fd, header, header_len, 0);
+        return (r < 0) ? (int)r : 0;
     }
 
     struct sf_hdtr headers = {.headers =
