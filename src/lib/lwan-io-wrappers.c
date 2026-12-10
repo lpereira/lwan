@@ -31,6 +31,8 @@
 
 static const int MAX_FAILED_TRIES = 5;
 
+static const size_t CHUNK_SIZE = 1ul << 21;
+
 ssize_t lwan_writev_fd(struct lwan_request *request,
                        int fd,
                        struct iovec *iov,
@@ -245,10 +247,10 @@ int lwan_sendfile_fd(struct lwan_request *request,
      * [1] https://www.kernel.org/doc/html/v5.12/networking/tls.html#sending-tls-application-data
      * [2] https://github.com/lpereira/lwan/issues/334
      */
-    if (header_len >= (1ul << 21)) {
+    if (header_len >= CHUNK_SIZE) {
         return -EINVAL;
     }
-    size_t chunk_size = LWAN_MIN(count, (1ul << 21) - header_len);
+    size_t chunk_size = LWAN_MIN(count, CHUNK_SIZE - header_len);
     size_t to_be_written = count;
     ssize_t r;
 
@@ -271,7 +273,7 @@ int lwan_sendfile_fd(struct lwan_request *request,
             if (!to_be_written)
                 return 0;
 
-            chunk_size = LWAN_MIN(to_be_written, 1ul << 21);
+            chunk_size = LWAN_MIN(to_be_written, CHUNK_SIZE);
             lwan_readahead_queue(in_fd, offset, chunk_size);
         }
 
