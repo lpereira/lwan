@@ -289,6 +289,14 @@ int lwan_sendfile_fd(struct lwan_request *request,
                      const char *header,
                      size_t header_len)
 {
+    int flags = 0;
+
+#if defined(SF_NODISKIO)
+    flags |= SF_NODISKIO;
+#elif defined(SF_MNOWAIT)
+    flags |= SF_MNOWAIT;
+#endif
+
     if (!count) {
         /* FreeBSD sendfile() won't send the headers when count is 0. Why? */
         return lwan_send_fd(request, out_fd, header, header_len, 0);
@@ -307,17 +315,23 @@ int lwan_sendfile_fd(struct lwan_request *request,
         int r;
 
 #ifdef __APPLE__
-        r = sendfile(in_fd, out_fd, offset, &sbytes, &headers, 0);
+        r = sendfile(in_fd, out_fd, offset, &sbytes, &headers, flags);
 #else
-        r = sendfile(in_fd, out_fd, offset, count, &headers, &sbytes,
-                     SF_MNOWAIT);
+        r = sendfile(in_fd, out_fd, offset, count, &headers, &sbytes, flags);
 #endif
         if (UNLIKELY(r < 0)) {
             switch (errno) {
-            case EAGAIN:
             case EBUSY:
+                /* FIXME: should we use SF_USER_READAHEAD/SF_FLAGS()
+                 * on FreeBSD instead? */
+                lwan_readahead_queue(in_fd, offset,
+                                     LWAN_MIN(CHUNK_SIZE, count));
+                break;
+
+            case EAGAIN:
             case EINTR:
                 break;
+
             default:
                 return -errno;
             }
