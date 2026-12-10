@@ -285,7 +285,7 @@ int lwan_sendfile_fd(struct lwan_request *request,
     /* Try to keep only files smaller than NOCACHE_THRESHOLD if that's not
      * really a popular file size.  */
     noreuse =
-        (count > NOCACHE_THRESHOLD && moving_count(count) < NOCACHE_THRESHOLD);
+        (moving_count(count) < NOCACHE_THRESHOLD && count > NOCACHE_THRESHOLD);
 
     while (true) {
         ssize_t written = sendfile(out_fd, in_fd, &offset, chunk_size);
@@ -333,7 +333,7 @@ int lwan_sendfile_fd(struct lwan_request *request,
 #endif
 
 #if defined(SF_NOCACHE)
-    if (count > NOCACHE_THRESHOLD && moving_count(count) < NOCACHE_THRESHOLD) {
+    if (moving_count(count) < NOCACHE_THRESHOLD && count > NOCACHE_THRESHOLD) {
         /* Try to keep only files smaller than NOCACHE_THRESHOLD
          * if that's not really a popular file size. */
         flags |= SF_NOCACHE;
