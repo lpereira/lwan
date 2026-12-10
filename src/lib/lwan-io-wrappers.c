@@ -298,6 +298,9 @@ int lwan_sendfile_fd(struct lwan_request *request,
                               .hdr_cnt = 1};
     off_t sbytes = (off_t)count;
 
+    if (UNLIKELY(__builtin_add_overflow(count, header_len, &count)))
+        return -EINVAL;
+
     while (true) {
         int r;
 
