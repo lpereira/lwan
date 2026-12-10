@@ -31,8 +31,9 @@
 #endif
 
 #include "list.h"
-#include "ringbuffer.h"
+#include "lwan-array.h"
 #include "lwan-private.h"
+#include "ringbuffer.h"
 
 struct lwan_pubsub_topic {
     struct list_head subscribers;
@@ -202,11 +203,28 @@ static void notify_waiters(const struct lwan_pubsub_subscriber *sub)
     }
 }
 
+DEFINE_ARRAY_TYPE_INLINEFIRST(retry_array, struct lwan_pubsub_subscriber *)
+
+static void publish_to_sub_locked(struct lwan_pubsub_subscriber *sub,
+                                  struct lwan_pubsub_msg *msg)
+{
+    if (!lwan_pubsub_queue_put(sub, msg)) {
+        lwan_log_warning("Couldn't enqueue message, dropping");
+        ATOMIC_DEC(msg->refcount);
+    }
+    pthread_mutex_unlock(&sub->lock);
+
+    /* FIXME: maybe store sub in an array to batch notifications with sub->lock
+     * unlocked? */
+    notify_waiters(sub);
+}
+
 static bool lwan_pubsub_publish_value(struct lwan_pubsub_topic *topic,
                                       const struct lwan_value value)
 {
     struct lwan_pubsub_msg *msg = malloc(sizeof(*msg));
     struct lwan_pubsub_subscriber *sub;
+    struct retry_array retry;
 
     if (!msg)
         return false;
@@ -217,20 +235,53 @@ static bool lwan_pubsub_publish_value(struct lwan_pubsub_topic *topic,
     msg->refcount = 1;
     msg->value = value;
 
+    retry_array_init(&retry);
+
     pthread_rwlock_rdlock(&topic->lock);
     list_for_each (&topic->subscribers, sub, subscriber) {
         ATOMIC_INC(msg->refcount);
 
-        /* FIXME: use trylock and a local queue to try again? */
-        pthread_mutex_lock(&sub->lock);
-        if (!lwan_pubsub_queue_put(sub, msg)) {
-            lwan_log_warning("Couldn't enqueue message, dropping");
-            ATOMIC_DEC(msg->refcount);
-        }
-        pthread_mutex_unlock(&sub->lock);
+        if (LIKELY(!pthread_mutex_trylock(&sub->lock))) {
+            publish_to_sub_locked(sub, msg);
+        } else {
+            /* If this subscriber lock is contended, let's try again
+             * without blocking the publisher. */
+            struct lwan_pubsub_subscriber **retry_sub;
 
-        notify_waiters(sub);
+            retry_sub = retry_array_append(&retry);
+            if (retry_sub) {
+                *retry_sub = sub;
+            } else {
+                pthread_mutex_lock(&sub->lock);
+                publish_to_sub_locked(sub, msg);
+            }
+        }
     }
+
+    int retry_count = 2;
+    while (retry_array_len(&retry)) {
+        for (size_t i = 0; i < retry_array_len(&retry);) {
+            sub = *retry_array_get_elem(&retry, i);
+            if (retry_count) {
+                if (pthread_mutex_trylock(&sub->lock)) {
+                    /* This lock is still contended, so let's skip
+                     * this subscriber once more when the outer loop
+                     * goes through the retry list again. */
+                    i++;
+                    continue;
+                }
+            } else {
+                pthread_mutex_lock(&sub->lock);
+            }
+            publish_to_sub_locked(sub, msg);
+            retry_array_swap_and_remove(&retry, i);
+        }
+        if (retry_count)
+            retry_count--;
+    }
+
+    retry_array_reset(&retry);
+
     pthread_rwlock_unlock(&topic->lock);
 
     lwan_pubsub_msg_done(msg);
