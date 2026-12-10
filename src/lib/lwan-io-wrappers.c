@@ -281,6 +281,27 @@ int lwan_sendfile_fd(struct lwan_request *request,
     }
 }
 #elif defined(__FreeBSD__) || defined(__APPLE__)
+
+#if defined(SF_NOCACHE)
+static size_t moving_count(size_t new_count)
+{
+    static size_t count = 0;
+    size_t current, next;
+
+    do {
+        current = ATOMIC_READ(count);
+
+        if (new_count > current)
+            next = current + (new_count - current) / 2;
+        else
+            next = current - (current - new_count) / 2;
+    } while (!__atomic_compare_exchange_n(&count, &current, next, true,
+                                          __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+
+    return current;
+}
+#endif
+
 int lwan_sendfile_fd(struct lwan_request *request,
                      int out_fd,
                      int in_fd,
@@ -295,6 +316,16 @@ int lwan_sendfile_fd(struct lwan_request *request,
     flags |= SF_NODISKIO;
 #elif defined(SF_MNOWAIT)
     flags |= SF_MNOWAIT;
+#endif
+
+#if defined(SF_NOCACHE)
+    static const size_t NOCACHE_THRESHOLD = 50ull << 20;
+    if (count > NOCACHE_THRESHOLD && moving_count(count) < NOCACHE_THRESHOLD) {
+        /* Try to keep only files smaller than NOCACHE_THRESHOLD
+         * if that's not really a popular file size. */
+        /* FIXME: maybe do a similar thing on Linux? */
+        flags |= SF_NOCACHE;
+    }
 #endif
 
     if (!count) {
