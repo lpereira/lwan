@@ -1141,12 +1141,13 @@ compute_range(struct lwan_request *request, off_t *from, off_t *to, off_t size)
     if (UNLIKELY(f >= size || t >= size))
         return HTTP_RANGE_UNSATISFIABLE;
 
-    /* t < 0: ranges from f to the file size */
+    /* t < 0: ranges from f to the file size.  Like in the cases above, *to
+     * is the offset one past the last byte to send, so that callers always
+     * obtain the length with *to - *from. */
     if (t < 0) {
         *to = size;
     } else {
-        if (UNLIKELY(__builtin_sub_overflow(t, f, to)))
-            return HTTP_RANGE_UNSATISFIABLE;
+        *to = t;
     }
 
     *from = f;
@@ -1212,7 +1213,7 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
     if (lwan_request_get_method(request) == REQUEST_METHOD_HEAD) {
         lwan_send(request, headers, header_len, 0);
     } else {
-        lwan_sendfile(request, fd, from, (size_t)to, headers, header_len);
+        lwan_sendfile(request, fd, from, size, headers, header_len);
     }
 
     return return_status;

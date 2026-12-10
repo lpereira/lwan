@@ -281,6 +281,17 @@ class TestFileServing(LwanTest):
 
     self.assertEqual(r.text, '\0' * 50)
 
+  def test_range_middle(self):
+    r = requests.get('http://127.0.0.1:8080/zero',
+          headers={'Range': 'bytes=100-200'})
+
+    self.assertHttpResponseValid(r, 206, 'application/octet-stream')
+
+    self.assertTrue('content-length' in r.headers)
+    self.assertEqual(r.headers['content-length'], '100')
+
+    self.assertEqual(r.text, '\0' * 100)
+
   def test_range_half_inverted(self):
     r = requests.get('http://127.0.0.1:8080/zero',
           headers={'Range': 'bytes=50-0'})
