@@ -32,6 +32,7 @@
 static const int MAX_FAILED_TRIES = 5;
 
 static const size_t CHUNK_SIZE = 1ul << 21;
+static const size_t NOCACHE_THRESHOLD = 50ull << 20;
 
 ssize_t lwan_writev_fd(struct lwan_request *request,
                        int fd,
@@ -226,68 +227,6 @@ ssize_t lwan_recv_fd(
     return -ETIMEDOUT;
 }
 
-#if defined(__linux__)
-int lwan_sendfile_fd(struct lwan_request *request,
-                     int out_fd,
-                     int in_fd,
-                     off_t offset,
-                     size_t count,
-                     const char *header,
-                     size_t header_len)
-{
-    /* Clamp each chunk to 2^21 bytes[1] to balance throughput and
-     * scalability.  This used to be capped to 2^14 bytes, as that's the
-     * maximum TLS record size[2], but was found to be hurtful for
-     * performance[2], so use the same default value that Nginx uses.
-     *
-     * First chunk is clamped to 2^21 - header_len, because the header is
-     * sent using MSG_MORE.  Subsequent chunks are sized 2^21 bytes.  (Do
-     * this regardless of this connection being TLS or not for simplicity.)
-     *
-     * [1] https://www.kernel.org/doc/html/v5.12/networking/tls.html#sending-tls-application-data
-     * [2] https://github.com/lpereira/lwan/issues/334
-     */
-    if (header_len >= CHUNK_SIZE) {
-        return -EINVAL;
-    }
-    size_t chunk_size = LWAN_MIN(count, CHUNK_SIZE - header_len);
-    size_t to_be_written = count;
-    ssize_t r;
-
-    r = lwan_send_fd(request, out_fd, header, header_len, MSG_MORE);
-    if (r < 0)
-        return (int)r;
-
-    if (!count)
-        return 0;
-
-    while (true) {
-        ssize_t written = sendfile(out_fd, in_fd, &offset, chunk_size);
-        if (UNLIKELY(written < 0)) {
-            switch (errno) {
-            case EAGAIN:
-            case EINTR:
-                break;
-            default:
-                return -errno;
-            }
-        } else if (written) {
-            to_be_written -= (size_t)written;
-            if (!to_be_written)
-                return 0;
-
-            chunk_size = LWAN_MIN(to_be_written, CHUNK_SIZE);
-            lwan_readahead_willneed_queue(in_fd, offset, chunk_size);
-        } else {
-            return -ESTALE; /* File truncated? */
-        }
-
-        lwan_request_await_write(request, out_fd);
-    }
-}
-#elif defined(__FreeBSD__) || defined(__APPLE__)
-
-#if defined(SF_NOCACHE)
 static size_t moving_count(size_t new_count)
 {
     static size_t count = 0;
@@ -305,8 +244,78 @@ static size_t moving_count(size_t new_count)
 
     return current;
 }
-#endif
 
+#if defined(__linux__)
+int lwan_sendfile_fd(struct lwan_request *request,
+                     int out_fd,
+                     int in_fd,
+                     off_t offset,
+                     size_t count,
+                     const char *header,
+                     size_t header_len)
+{
+    /* Clamp each chunk to CHUNK_SIZE bytes[1] to balance throughput and
+     * scalability.  This used to be capped to 2^14 bytes, as that's the
+     * maximum TLS record size[2], but was found to be hurtful for
+     * performance[2], so use the same default value that Nginx uses.
+     *
+     * First chunk is clamped to CHUNK_SIZE - header_len, because the header
+     * is sent using MSG_MORE.  Subsequent chunks are sized CHUNK_SIZE
+     * bytes.  (Do this regardless of this connection being TLS or not for
+     * simplicity.)
+     *
+     * [1] https://www.kernel.org/doc/html/v5.12/networking/tls.html#sending-tls-application-data
+     * [2] https://github.com/lpereira/lwan/issues/334
+     */
+    if (header_len >= CHUNK_SIZE) {
+        return -EINVAL;
+    }
+    size_t chunk_size = LWAN_MIN(count, CHUNK_SIZE - header_len);
+    size_t to_be_written = count;
+    ssize_t r;
+    bool noreuse;
+
+    r = lwan_send_fd(request, out_fd, header, header_len, MSG_MORE);
+    if (r < 0)
+        return (int)r;
+
+    if (!count)
+        return 0;
+
+    /* Try to keep only files smaller than NOCACHE_THRESHOLD if that's not
+     * really a popular file size.  */
+    noreuse =
+        (count > NOCACHE_THRESHOLD && moving_count(count) < NOCACHE_THRESHOLD);
+
+    while (true) {
+        ssize_t written = sendfile(out_fd, in_fd, &offset, chunk_size);
+        if (UNLIKELY(written < 0)) {
+            switch (errno) {
+            case EAGAIN:
+            case EINTR:
+                break;
+            default:
+                return -errno;
+            }
+        } else if (written) {
+            to_be_written -= (size_t)written;
+            if (!to_be_written)
+                return 0;
+
+            chunk_size = LWAN_MIN(to_be_written, CHUNK_SIZE);
+            if (noreuse) {
+                lwan_readahead_noreuse_queue(in_fd, offset, chunk_size);
+            } else {
+                lwan_readahead_willneed_queue(in_fd, offset, chunk_size);
+            }
+        } else {
+            return -ESTALE; /* File truncated? */
+        }
+
+        lwan_request_await_write(request, out_fd);
+    }
+}
+#elif defined(__FreeBSD__) || defined(__APPLE__)
 int lwan_sendfile_fd(struct lwan_request *request,
                      int out_fd,
                      int in_fd,
@@ -324,11 +333,9 @@ int lwan_sendfile_fd(struct lwan_request *request,
 #endif
 
 #if defined(SF_NOCACHE)
-    static const size_t NOCACHE_THRESHOLD = 50ull << 20;
     if (count > NOCACHE_THRESHOLD && moving_count(count) < NOCACHE_THRESHOLD) {
         /* Try to keep only files smaller than NOCACHE_THRESHOLD
          * if that's not really a popular file size. */
-        /* FIXME: maybe do a similar thing on Linux? */
         flags |= SF_NOCACHE;
     }
 #endif
