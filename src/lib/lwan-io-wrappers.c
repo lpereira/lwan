@@ -242,7 +242,7 @@ static size_t moving_count(size_t new_count)
     } while (!__atomic_compare_exchange_n(&count, &current, next, true,
                                           __ATOMIC_RELAXED, __ATOMIC_RELAXED));
 
-    return current;
+    return next;
 }
 
 #if defined(__linux__)
