@@ -277,7 +277,7 @@ int lwan_sendfile_fd(struct lwan_request *request,
                 return 0;
 
             chunk_size = LWAN_MIN(to_be_written, CHUNK_SIZE);
-            lwan_readahead_queue(in_fd, offset, chunk_size);
+            lwan_readahead_willneed_queue(in_fd, offset, chunk_size);
         } else {
             return -ESTALE; /* File truncated? */
         }
@@ -361,8 +361,8 @@ int lwan_sendfile_fd(struct lwan_request *request,
             case EBUSY:
                 /* FIXME: should we use SF_USER_READAHEAD/SF_FLAGS()
                  * on FreeBSD instead? */
-                lwan_readahead_queue(in_fd, offset,
-                                     LWAN_MIN(CHUNK_SIZE, count));
+                lwan_readahead_willneed_queue(in_fd, offset,
+                                              LWAN_MIN(CHUNK_SIZE, count));
                 break;
 
             case EAGAIN:

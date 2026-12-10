@@ -32,7 +32,6 @@
 #cmakedefine LWAN_HAVE_MKOSTEMP
 #cmakedefine LWAN_HAVE_PIPE2
 #cmakedefine LWAN_HAVE_PTHREADBARRIER
-#cmakedefine LWAN_HAVE_READAHEAD
 #cmakedefine LWAN_HAVE_REALLOCARRAY
 #cmakedefine LWAN_HAVE_EPOLL
 #cmakedefine LWAN_HAVE_KQUEUE

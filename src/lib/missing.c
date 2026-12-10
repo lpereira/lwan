@@ -401,22 +401,6 @@ void *reallocarray(void *optr, size_t nmemb, size_t size)
 }
 #endif /* LWAN_HAVE_REALLOCARRAY */
 
-#if !defined(LWAN_HAVE_READAHEAD)
-ssize_t readahead(int fd, off_t offset, size_t count)
-{
-#if defined(LWAN_HAVE_POSIX_FADVISE)
-    return (ssize_t)posix_fadvise(fd, offset, (off_t)count,
-                                  POSIX_FADV_WILLNEED);
-#else
-    (void)fd;
-    (void)offset;
-    (void)count;
-
-    return 0;
-#endif
-}
-#endif
-
 #if !defined(LWAN_HAVE_GET_CURRENT_DIR_NAME)
 #include <limits.h>
 

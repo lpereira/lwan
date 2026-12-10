@@ -481,7 +481,7 @@ error_zero_out:
 static void
 try_readahead(const struct serve_files_priv *priv, int fd, size_t size)
 {
-    lwan_readahead_queue(fd, 0, LWAN_MIN(size, priv->read_ahead));
+    lwan_readahead_willneed_queue(fd, 0, LWAN_MIN(size, priv->read_ahead));
 }
 
 static int try_open_compressed(const char *relpath,

@@ -35,7 +35,8 @@
 #endif
 
 enum readahead_cmd {
-    READAHEAD,
+    READAHEAD_WILLNEED,
+    READAHEAD_NOREUSE,
     MADVISE,
     SHUTDOWN,
 };
@@ -44,7 +45,7 @@ struct lwan_readahead_cmd {
     enum readahead_cmd cmd;
     union {
         struct {
-            size_t size;
+            off_t size;
             off_t off;
             int fd;
         } readahead;
@@ -92,14 +93,31 @@ void lwan_readahead_shutdown(void)
     readahead_pipe_fd[0] = readahead_pipe_fd[1] = -1;
 }
 
-void lwan_readahead_queue(int fd, off_t off, size_t size)
+void lwan_readahead_willneed_queue(int fd, off_t off, size_t size)
 {
     if (size < (size_t)page_size)
         return;
 
     struct lwan_readahead_cmd cmd = {
-        .readahead = {.size = size, .fd = fd, .off = off},
-        .cmd = READAHEAD,
+        .readahead = {.size = (off_t)size, .fd = fd, .off = off},
+        .cmd = READAHEAD_WILLNEED,
+    };
+
+    /* Readahead is just a hint.  Failing to write is not an error. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-result"
+    write(readahead_pipe_fd[1], &cmd, sizeof(cmd));
+#pragma GCC diagnostic pop
+}
+
+void lwan_readahead_noreuse_queue(int fd, off_t off, size_t size)
+{
+    if (size < (size_t)page_size)
+        return;
+
+    struct lwan_readahead_cmd cmd = {
+        .readahead = {.size = (off_t)size, .fd = fd, .off = off},
+        .cmd = READAHEAD_NOREUSE,
     };
 
     /* Readahead is just a hint.  Failing to write is not an error. */
@@ -144,12 +162,12 @@ static void *lwan_readahead_loop(void *data __attribute__((unused)))
             if (errno == EAGAIN || errno == EINTR)
                 continue;
             lwan_log_perror("Ignoring error while reading from pipe (%d)",
-                               readahead_pipe_fd[0]);
+                            readahead_pipe_fd[0]);
             continue;
 #if PIPE_DIRECT_FLAG
         } else if (UNLIKELY(n_bytes % (ssize_t)sizeof(cmd[0]))) {
             lwan_log_warning("Ignoring readahead packet read of %zd bytes",
-                                n_bytes);
+                             n_bytes);
             continue;
 #endif
         }
@@ -157,9 +175,17 @@ static void *lwan_readahead_loop(void *data __attribute__((unused)))
         cmds = n_bytes / (ssize_t)sizeof(struct lwan_readahead_cmd);
         for (ssize_t i = 0; i < cmds; i++) {
             switch (cmd[i].cmd) {
-            case READAHEAD:
-                readahead(cmd[i].readahead.fd, cmd[i].readahead.off,
-                          cmd[i].readahead.size);
+            case READAHEAD_WILLNEED:
+#if defined(LWAN_HAVE_POSIX_FADVISE)
+                posix_fadvise(cmd[i].readahead.fd, cmd[i].readahead.off,
+                              cmd[i].readahead.size, POSIX_FADV_WILLNEED);
+#endif
+                break;
+            case READAHEAD_NOREUSE:
+#if defined(LWAN_HAVE_POSIX_FADVISE)
+                posix_fadvise(cmd[i].readahead.fd, cmd[i].readahead.off,
+                              cmd[i].readahead.size, POSIX_FADV_NOREUSE);
+#endif
                 break;
             case MADVISE:
                 madvise(cmd[i].madvise.addr, cmd[i].madvise.length,
