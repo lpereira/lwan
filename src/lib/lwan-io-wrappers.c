@@ -368,8 +368,15 @@ int lwan_sendfile_fd(struct lwan_request *request,
             case EBUSY:
                 /* FIXME: should we use SF_USER_READAHEAD/SF_FLAGS()
                  * on FreeBSD instead? */
-                lwan_readahead_willneed_queue(in_fd, offset,
-                                              LWAN_MIN(CHUNK_SIZE, count));
+                size_t amount = LWAN_MIN(CHUNK_SIZE, count);
+#if defined(SF_NOCACHE)
+                if (flags & SF_NOCACHE) {
+                    lwan_readahead_noreuse_queue(in_fd, offset, amount);
+                } else
+#endif
+                {
+                    lwan_readahead_willneed_queue(in_fd, offset, amount);
+                }
                 break;
 
             case EAGAIN:
