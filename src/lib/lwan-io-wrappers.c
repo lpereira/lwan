@@ -258,6 +258,9 @@ int lwan_sendfile_fd(struct lwan_request *request,
     if (r < 0)
         return (int)r;
 
+    if (!count)
+        return 0;
+
     while (true) {
         ssize_t written = sendfile(out_fd, in_fd, &offset, chunk_size);
         if (UNLIKELY(written < 0)) {
@@ -268,13 +271,15 @@ int lwan_sendfile_fd(struct lwan_request *request,
             default:
                 return -errno;
             }
-        } else {
+        } else if (written) {
             to_be_written -= (size_t)written;
             if (!to_be_written)
                 return 0;
 
             chunk_size = LWAN_MIN(to_be_written, CHUNK_SIZE);
             lwan_readahead_queue(in_fd, offset, chunk_size);
+        } else {
+            return -ESTALE; /* File truncated? */
         }
 
         lwan_request_await_write(request, out_fd);
@@ -367,10 +372,12 @@ int lwan_sendfile_fd(struct lwan_request *request,
             default:
                 return -errno;
             }
-        } else {
+        } else if (sbytes) {
             count -= (size_t)sbytes;
             if (!count)
                 return 0;
+        } else {
+            return -ESTALE; /* File truncated? */
         }
 
         lwan_request_await_write(request, out_fd);
