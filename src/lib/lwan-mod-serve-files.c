@@ -1170,13 +1170,12 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
     char headers[DEFAULT_HEADERS_SIZE];
     size_t header_len;
     enum lwan_http_status return_status;
-    off_t from, to;
+    off_t offset;
     size_t size;
     int fd;
 
     if (sd->compressed.size && accepts_encoding(request, REQUEST_ACCEPT_GZIP)) {
-        from = 0;
-        to = (off_t)sd->compressed.size;
+        offset = 0;
 
         compression_hdr = gzip_compression_hdr;
         fd = sd->compressed.fd;
@@ -1184,6 +1183,8 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
 
         return_status = HTTP_OK;
     } else {
+        off_t from, to;
+
         return_status =
             compute_range(request, &from, &to, (off_t)sd->uncompressed.size);
         if (UNLIKELY(return_status == HTTP_RANGE_UNSATISFIABLE))
@@ -1191,6 +1192,7 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
 
         compression_hdr = NULL;
         fd = sd->uncompressed.fd;
+        offset = from;
         size = (size_t)(to - from);
     }
     if (UNLIKELY(fd < 0)) {
@@ -1213,7 +1215,7 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
     if (lwan_request_get_method(request) == REQUEST_METHOD_HEAD) {
         lwan_send(request, headers, header_len, 0);
     } else {
-        lwan_sendfile(request, fd, from, size, headers, header_len);
+        lwan_sendfile(request, fd, offset, size, headers, header_len);
     }
 
     return return_status;
