@@ -1141,12 +1141,13 @@ compute_range(struct lwan_request *request, off_t *from, off_t *to, off_t size)
     if (UNLIKELY(f >= size || t >= size))
         return HTTP_RANGE_UNSATISFIABLE;
 
-    /* t < 0: ranges from f to the file size */
+    /* t < 0: ranges from f to the file size.  Like in the cases above, *to
+     * is the offset one past the last byte to send, so that callers always
+     * obtain the length with *to - *from. */
     if (t < 0) {
         *to = size;
     } else {
-        if (UNLIKELY(__builtin_sub_overflow(t, f, to)))
-            return HTTP_RANGE_UNSATISFIABLE;
+        *to = t;
     }
 
     *from = f;
@@ -1169,13 +1170,12 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
     char headers[DEFAULT_HEADERS_SIZE];
     size_t header_len;
     enum lwan_http_status return_status;
-    off_t from, to;
+    off_t offset;
     size_t size;
     int fd;
 
     if (sd->compressed.size && accepts_encoding(request, REQUEST_ACCEPT_GZIP)) {
-        from = 0;
-        to = (off_t)sd->compressed.size;
+        offset = 0;
 
         compression_hdr = gzip_compression_hdr;
         fd = sd->compressed.fd;
@@ -1183,6 +1183,8 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
 
         return_status = HTTP_OK;
     } else {
+        off_t from, to;
+
         return_status =
             compute_range(request, &from, &to, (off_t)sd->uncompressed.size);
         if (UNLIKELY(return_status == HTTP_RANGE_UNSATISFIABLE))
@@ -1190,6 +1192,7 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
 
         compression_hdr = NULL;
         fd = sd->uncompressed.fd;
+        offset = from;
         size = (size_t)(to - from);
     }
     if (UNLIKELY(fd < 0)) {
@@ -1212,7 +1215,7 @@ static enum lwan_http_status sendfile_serve(struct lwan_request *request,
     if (lwan_request_get_method(request) == REQUEST_METHOD_HEAD) {
         lwan_send(request, headers, header_len, 0);
     } else {
-        lwan_sendfile(request, fd, from, (size_t)to, headers, header_len);
+        lwan_sendfile(request, fd, offset, size, headers, header_len);
     }
 
     return return_status;
