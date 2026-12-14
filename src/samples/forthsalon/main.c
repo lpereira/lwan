@@ -35,6 +35,36 @@ static const char twister[] = ": t' t pi * 2 / ;\n"
 ": c r 2 l ; : d r 3 l ;\n"
 "0 d a v a b v b c v c d v 0.1 0.2";
 
+/* Clock Cutout by anonymous
+ * https://forthsalon.appspot.com/haiku-view/ag5mb3J0aHNhbG9uLWhyZHISCxIFSGFpa3UYgICAgPeTkAoM
+ */
+static const char clock_cutout[] = ": n 1 + 2 / ;\n"
+": xn x .5 - ;\n"
+": yn y .5 - ;\n"
+": r-at r> dup >r ;\n"
+": x' ( t - x1 ) dup cos xn * swap sin yn * - ;\n"
+": y' ( t - y1 ) dup sin xn * swap cos yn * + ;\n"
+": line-test ( t p1 p2 - ) >r >r >r r-at y' abs 0.01 - 1 - negate 200 ** r> x' r> ( p2 ) - abs r> ( p1 ) < * ;\n"
+": arc pi * 2 * 4.73 + ;\n"
+": subs t arc .17 .26 line-test 10 / ;\n"
+": ss t floor 60 / arc .14 .23 line-test 10 / ;\n"
+": mm t 3600 / arc .12 .17 line-test 3 / ;\n"
+": hh t 3600 / 12 / arc .05 .11 line-test ;\n"
+": xy x 0.5 - y 0.5 - ;\n"
+": rr xy 2 ** swap 2 ** + sqrt ;\n"
+": ticks xy rr dup .39 > swap .43 < * >r atan2 6 * 1.4 + sin abs 200 ** 1.0 / r> * + ;\n"
+": ticks2 xy rr dup .422 > swap .43 < * >r atan2 30 * 1.3 + sin abs 200 ** 1.0 / r> * + ;\n"
+": circle rr dup .47 - abs 64 * -2 ** * + ;\n"
+": pimpka rr 1.02 - abs 200 ** 2 / max ;\n"
+": decor ticks ticks2 circle pimpka ;\n"
+"ss subs .5 * max decor\n"
+"mm subs .25 * max decor\n"
+"hh subs .8 * max decor\n"
+"1 swap - rot\n"
+"1 swap - rot\n"
+"1 swap - rot\n"
+"1 x .5 - 2 * dup * y .5 - 2 * dup * + 8 pow -\n";
+
 static void destroy_forth_ctx(void *p) { forth_free(p); }
 static void destroy_gif_writer(void *p)
 {
@@ -115,14 +145,17 @@ static inline uint8_t clamp_u8(double v)
     return v >= 1.0 ? 255 : (uint8_t)round(v * 255.0);
 }
 
-LWAN_HANDLER_ROUTE(twister, "/")
+static enum lwan_http_status demo
+    (struct lwan_request *request,
+     struct lwan_response *response,
+     const char *which)
 {
     struct forth_ctx *f = forth_new();
     double current_time = (int32_t)time(NULL);
 
     coro_defer(request->conn->coro, destroy_forth_ctx, f);
 
-    if (!forth_parse_string(f, twister))
+    if (!forth_parse_string(f, which))
         return HTTP_INTERNAL_ERROR;
 
     uint8_t *frame_buffer = coro_malloc(request->conn->coro, 256 * 256 * 4);
@@ -191,6 +224,16 @@ LWAN_HANDLER_ROUTE(twister, "/")
     }
 
     return HTTP_OK;
+}
+
+LWAN_HANDLER_ROUTE(twister, "/twister")
+{
+    return demo(request, response, twister);
+}
+
+LWAN_HANDLER_ROUTE(clockcutout, "/clockcutout")
+{
+    return demo(request, response, clock_cutout);
 }
 
 int main(void) { return lwan_main(); }
