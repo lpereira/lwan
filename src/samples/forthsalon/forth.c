@@ -823,8 +823,9 @@ static bool inline_calls_code(const struct forth_code *orig_code,
             } else if (inst->callback == op_jump) {
                 union forth_inst *if_inst =
                     forth_code_get_elem(new_code, JS_POP());
-                if_inst->pc = forth_code_len(new_code) +
-                              forth_code_get_elem_index(new_code, if_inst) - 2;
+                if_inst->pc =
+                    (forth_code_len(new_code) + 1) -
+                    (forth_code_get_elem_index(new_code, if_inst) - 1);
 
                 JS_PUSH(forth_code_len(new_code));
                 has_imm = true;
@@ -832,7 +833,8 @@ static bool inline_calls_code(const struct forth_code *orig_code,
                 union forth_inst *else_inst =
                     forth_code_get_elem(new_code, JS_POP());
                 else_inst->pc = forth_code_len(new_code) -
-                                forth_code_get_elem_index(new_code, else_inst) + 1;
+                                forth_code_get_elem_index(new_code, else_inst) +
+                                1;
             } else if (inst->callback == op_number) {
                 has_imm = true;
             }
