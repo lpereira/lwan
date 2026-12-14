@@ -65,6 +65,15 @@ static const char clock_cutout[] = ": n 1 + 2 / ;\n"
 "1 swap - rot\n"
 "1 x .5 - 2 * dup * y .5 - 2 * dup * + 8 pow -\n";
 
+/* Night Road by Manwe
+ * https://forthsalon.appspot.com/haiku-view/ag5mb3J0aHNhbG9uLWhyZHISCxIFSGFpa3UYgICAgIC51AoM
+ */
+static const char road[] =
+    " 1 y 2 * - x y 2 * 8 ** t 9 / sin * + .5 - abs 2dup > .5 y - * -rot 45 * "
+    "> 3 1 y 1.8 * - / t 1 mod 6 * + floor 2 mod 1 y 1.8 "
+    "* - * 4 / * + dup 0 = .5 y - * .75 ** y .5 < * over + over 1 x t 9 / cos "
+    "+ 12 * sin 30 / y .6 - < * + 1.5 y 1.3 * - y .5 > * -\n";
+
 static void destroy_forth_ctx(void *p) { forth_free(p); }
 static void destroy_gif_writer(void *p)
 {
@@ -229,6 +238,11 @@ static enum lwan_http_status demo
 LWAN_HANDLER_ROUTE(twister, "/twister")
 {
     return demo(request, response, twister);
+}
+
+LWAN_HANDLER_ROUTE(road, "/road")
+{
+    return demo(request, response, road);
 }
 
 LWAN_HANDLER_ROUTE(clockcutout, "/clockcutout")
