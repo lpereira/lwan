@@ -356,7 +356,8 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
             continue; /* no immediate for nop */
         }
         if (inst->callback == op_call) {
-            assert(n_call_stack < (int)N_ELEMENTS(call_stack));
+            if (UNLIKELY(n_call_stack >= (int)N_ELEMENTS(call_stack)))
+                return false;
             call_stack[n_call_stack++] =
                 inst + 1;           /* loop's inst++ advances past pc */
             inst += inst[1].pc - 1; /* loop's inst++ lands at target */
@@ -443,7 +444,7 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
 
 #define JS_PUSH(val_)                                                          \
     ({                                                                         \
-        if (j > (jump_stack + 64))                                             \
+        if (j >= (jump_stack + N_ELEMENTS(jump_stack)))                        \
             return false;                                                      \
         *j++ = (val_);                                                         \
     })
@@ -1161,7 +1162,7 @@ static bool hoist_invariants(struct forth_ctx *ctx, bool row_pass)
                 break;
             }
         }
-        if (slot_of[i] < 0 && n_chosen < 32) {
+        if (slot_of[i] < 0 && base_slot + n_chosen < 32) {
             slot_of[i] = (int)n_chosen;
             chosen[n_chosen++] = i;
         }
@@ -1333,6 +1334,16 @@ static bool is_outlinable_inst(const union forth_inst *inst)
 static bool outline_subroutines(struct forth_ctx *ctx)
 {
     struct forth_code *code = &ctx->main->code;
+    size_t existing_subs = 0;
+    for (size_t pc = 0; pc < forth_code_len(code);) {
+        const union forth_inst *inst = forth_code_get_elem(code, pc);
+        if (inst->callback == op_ret)
+            existing_subs++;
+        pc += inst_step(inst);
+    }
+    if (existing_subs >= 15)
+        return false;
+
     size_t halt_pc = 0;
     while (halt_pc < forth_code_len(code) &&
            forth_code_get_elem(code, halt_pc)->callback != op_halt)
@@ -1422,7 +1433,8 @@ static bool outline_subroutines(struct forth_ctx *ctx)
             pc += slen;
         } else {
             if (inst->callback == op_call) {
-                assert(n_old_calls < N_ELEMENTS(old_call_sites));
+                if (UNLIKELY(n_old_calls >= N_ELEMENTS(old_call_sites)))
+                    goto oom;
                 old_call_sites[n_old_calls] = forth_code_len(code);
                 old_call_targets[n_old_calls] = pc + inst[1].pc;
                 n_old_calls++;
@@ -1533,7 +1545,8 @@ static bool peephole(struct forth_ctx *ctx)
             else_inst->pc = forth_code_len(code) -
                             forth_code_get_elem_index(code, else_inst) + 1;
         } else if (inst->callback == op_call) {
-            assert(n_calls < N_ELEMENTS(call_orig_pc));
+            if (UNLIKELY(n_calls >= N_ELEMENTS(call_orig_pc)))
+                goto oom;
             call_orig_pc[n_calls] =
                 forth_code_get_elem_index(&orig_code, inst) + inst[1].pc;
             call_new_pc[n_calls] = emitted_pc;
