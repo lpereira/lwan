@@ -787,12 +787,12 @@ oom:
     FOLD_RULE("*", x *y)                                                       \
     FOLD_RULE("+", x + y)                                                      \
     FOLD_RULE("-", x - y)                                                      \
-    FOLD_RULE("/", y == 0.0 ? __builtin_inf() : x / y)                         \
+    FOLD_RULE("/", y == 0.0 ? 0.0 : x / y)                                     \
     FOLD_RULE("**", pow(fabs(x), y))                                           \
     FOLD_RULE("atan2", atan2(x, y))                                            \
     FOLD_RULE("max", fmax(x, y))                                               \
     FOLD_RULE("min", fmin(x, y))                                               \
-    FOLD_RULE("mod", fmod(x, y))                                               \
+    FOLD_RULE("mod", y == 0.0 ? 0.0 : x - y * floor(x / y))                    \
     FOLD_RULE("pow", pow(fabs(x), y))                                          \
     FOLD_RULE("=", x == y ? 1.0 : 0.0)                                         \
     FOLD_RULE("<>", x != y ? 1.0 : 0.0)                                        \
@@ -2248,7 +2248,7 @@ BUILTIN("/", 1, 2)
     double v = POP_D();
     if (UNLIKELY(v == 0.0)) {
         DROP_D();
-        PUSH_D(__builtin_inf());
+        PUSH_D(0.0);
     } else {
         PUSH_D(POP_D() / v);
     }
@@ -2258,7 +2258,8 @@ BUILTIN("/", 1, 2)
 BUILTIN("mod", 1, 2)
 {
     double v = POP_D();
-    PUSH_D(fmod(POP_D(), v));
+    double u = POP_D();
+    PUSH_D(UNLIKELY(v == 0.0) ? 0.0 : u - v * floor(u / v));
     NEXT();
 }
 
