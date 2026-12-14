@@ -42,10 +42,10 @@
 
 #define TAIL_CALL return
 #if defined __has_attribute
-#  if __has_attribute (musttail)
-#    undef TAIL_CALL
-#    define TAIL_CALL __attribute__((musttail)) return
-#  endif
+#if __has_attribute(musttail)
+#undef TAIL_CALL
+#define TAIL_CALL __attribute__((musttail)) return
+#endif
 #endif
 
 #define MAX_WORD_LEN 64
@@ -127,11 +127,11 @@ static const struct forth_builtin *find_builtin_by_callback(void *callback)
 {
     const struct forth_builtin *iter;
 
-    LWAN_SECTION_FOREACH(forth_builtin, iter) {
+    LWAN_SECTION_FOREACH (forth_builtin, iter) {
         if (iter->callback == callback)
             return iter;
     }
-    LWAN_SECTION_FOREACH(forth_compiler_builtin, iter) {
+    LWAN_SECTION_FOREACH (forth_compiler_builtin, iter) {
         if (iter->callback_compiler == callback)
             return iter;
     }
@@ -139,33 +139,29 @@ static const struct forth_builtin *find_builtin_by_callback(void *callback)
     return NULL;
 }
 
-static void op_number(union forth_inst *inst,
-                      double *d_stack,
-                      struct forth_vars *vars)
+static void
+op_number(union forth_inst *inst, double *d_stack, struct forth_vars *vars)
 {
     *d_stack++ = inst[1].number;
     TAIL_CALL inst[2].callback(&inst[2], d_stack, vars);
 }
 
-static void op_jump_if(union forth_inst *inst,
-                       double *d_stack,
-                       struct forth_vars *vars)
+static void
+op_jump_if(union forth_inst *inst, double *d_stack, struct forth_vars *vars)
 {
     size_t pc = (*--d_stack == 0.0) ? inst[1].pc : 2;
     TAIL_CALL inst[pc].callback(&inst[pc], d_stack, vars);
 }
 
-static void op_jump(union forth_inst *inst,
-                    double *d_stack,
-                    struct forth_vars *vars)
+static void
+op_jump(union forth_inst *inst, double *d_stack, struct forth_vars *vars)
 {
     size_t pc = inst[1].pc;
     TAIL_CALL inst[pc].callback(&inst[pc], d_stack, vars);
 }
 
-static void op_nop(union forth_inst *inst,
-                   double *d_stack,
-                   struct forth_vars *vars)
+static void
+op_nop(union forth_inst *inst, double *d_stack, struct forth_vars *vars)
 {
     TAIL_CALL inst[1].callback(&inst[1], d_stack, vars);
 }
@@ -198,7 +194,7 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
 #define PUSH(item_)                                                            \
     do {                                                                       \
         if ((size_t)n_items_stack >= N_ELEMENTS(items_stack)) {                \
-            lwan_log_error("if..else..then chain too deep");                \
+            lwan_log_error("if..else..then chain too deep");                   \
             return false;                                                      \
         }                                                                      \
         items_stack[n_items_stack++] = (item_);                                \
@@ -206,7 +202,7 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
 #define POP()                                                                  \
     ({                                                                         \
         if (UNLIKELY(!n_items_stack)) {                                        \
-            lwan_log_error("Unbalanced if..else..then");                    \
+            lwan_log_error("Unbalanced if..else..then");                       \
             return false;                                                      \
         }                                                                      \
         items_stack[--n_items_stack];                                          \
@@ -222,8 +218,7 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
         }
         if (inst->callback == op_jump_if) {
             if (UNLIKELY(!items_in_d_stack)) {
-                lwan_log_error(
-                    "Word `if' requires 1 item(s) in the D stack");
+                lwan_log_error("Word `if' requires 1 item(s) in the D stack");
                 return false;
             }
             items_in_d_stack--;
@@ -300,12 +295,12 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
 
         if (UNLIKELY(items_in_d_stack < b->d_pops)) {
             lwan_log_error("Word `%s' requires %d item(s) in the D stack",
-                              b->name, b->d_pops);
+                           b->name, b->d_pops);
             return false;
         }
         if (UNLIKELY(items_in_r_stack < b->r_pops)) {
             lwan_log_error("Word `%s' requires %d item(s) in the R stack",
-                              b->name, b->r_pops);
+                           b->name, b->r_pops);
             return false;
         }
 
@@ -327,13 +322,11 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
     }
 
     if (UNLIKELY(items_in_d_stack >= (int)N_ELEMENTS(ctx->d_stack))) {
-        lwan_log_error(
-            "Program would cause a stack overflow in the D stack");
+        lwan_log_error("Program would cause a stack overflow in the D stack");
         return false;
     }
     if (UNLIKELY(items_in_r_stack >= (int)N_ELEMENTS(ctx->r_stack))) {
-        lwan_log_error(
-            "Program would cause a stack overflow in the R stack");
+        lwan_log_error("Program would cause a stack overflow in the R stack");
         return false;
     }
 
@@ -457,8 +450,7 @@ static struct forth_word *new_builtin_word(struct forth_ctx *ctx,
     return NULL;
 }
 
-static struct forth_word *
-new_user_word(struct forth_ctx *ctx, const char *name)
+static struct forth_word *new_user_word(struct forth_ctx *ctx, const char *name)
 {
     const size_t len = strlen(name);
     if (UNLIKELY(len > MAX_WORD_LEN))
@@ -735,7 +727,7 @@ static const char *found_word(struct forth_ctx *ctx,
 {
     if (UNLIKELY(word_len > MAX_WORD_LEN)) {
         lwan_log_error("Word too long: %zu characters, expecting at most 64",
-                          word_len);
+                       word_len);
         return NULL;
     }
 
@@ -776,8 +768,8 @@ static const char *found_word(struct forth_ctx *ctx,
 
     if (UNLIKELY(w != NULL)) {
         lwan_log_error("Can't redefine %sword \"%.*s\"",
-                          is_word_builtin(w) ? "built-in " : "", (int)word_len,
-                          word);
+                       is_word_builtin(w) ? "built-in " : "", (int)word_len,
+                       word);
         return NULL;
     }
 
@@ -1049,12 +1041,28 @@ builtin_else_then(struct forth_ctx *ctx, const char *code, bool is_then)
 BUILTIN_COMPILER("else") { return builtin_else_then(ctx, code, false); }
 BUILTIN_COMPILER("then") { return builtin_else_then(ctx, code, true); }
 
-#define PUSH_D(value_) ({ *d_stack = (value_); d_stack++; })
-#define PUSH_R(value_) ({ *vars->r_stack = (value_); vars->r_stack++; })
+#define PUSH_D(value_)                                                         \
+    ({                                                                         \
+        *d_stack = (value_);                                                   \
+        d_stack++;                                                             \
+    })
+#define PUSH_R(value_)                                                         \
+    ({                                                                         \
+        *vars->r_stack = (value_);                                             \
+        vars->r_stack++;                                                       \
+    })
 #define DROP_D() ({ d_stack--; })
 #define DROP_R() ({ vars->r_stack--; })
-#define POP_D() ({ DROP_D(); *d_stack; })
-#define POP_R() ({ DROP_R(); *vars->r_stack; })
+#define POP_D()                                                                \
+    ({                                                                         \
+        DROP_D();                                                              \
+        *d_stack;                                                              \
+    })
+#define POP_R()                                                                \
+    ({                                                                         \
+        DROP_R();                                                              \
+        *vars->r_stack;                                                        \
+    })
 
 #define NEXT() TAIL_CALL inst[1].callback(&inst[1], d_stack, vars)
 
@@ -1560,16 +1568,14 @@ register_builtins(struct forth_ctx *ctx)
 {
     const struct forth_builtin *iter;
 
-    LWAN_SECTION_FOREACH(forth_builtin, iter) {
+    LWAN_SECTION_FOREACH (forth_builtin, iter) {
         if (!new_builtin_word(ctx, iter)) {
-            lwan_log_critical("could not register forth word: %s",
-                                 iter->name);
+            lwan_log_critical("could not register forth word: %s", iter->name);
         }
     }
-    LWAN_SECTION_FOREACH(forth_compiler_builtin, iter) {
+    LWAN_SECTION_FOREACH (forth_compiler_builtin, iter) {
         if (!new_builtin_word(ctx, iter)) {
-            lwan_log_critical("could not register forth word: %s",
-                                 iter->name);
+            lwan_log_critical("could not register forth word: %s", iter->name);
         }
     }
 }
