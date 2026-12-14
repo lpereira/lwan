@@ -490,176 +490,181 @@ new_user_word(struct forth_ctx *ctx, const char *name)
         forth_code_get_elem_index(&ctx->defining_word->code, emitted);         \
     })
 
-static bool peephole_1(struct forth_ctx *ctx,
-                       struct forth_code *code,
-                       const struct forth_builtin *b)
+#define PEEPHOLE_FUSION_RULES                                                  \
+    /* Strength reduction & instruction fusion (1-slot lookback) */            \
+    FUSE_RULE(1, streq(b->name, "+") && is_op(ctx, &last[0], "*"),             \
+              replace_op(ctx, &last[0], " fma", 0))                            \
+    FUSE_RULE(1, streq(b->name, "dup") && is_op(ctx, &last[0], "dup"),         \
+              replace_op(ctx, &last[0], " dupdup", 0))                         \
+    FUSE_RULE(1, streq(b->name, "swap") && is_op(ctx, &last[0], "-rot"),       \
+              replace_op(ctx, &last[0], " -rotswap", 0))                       \
+    FUSE_RULE(1, streq(b->name, "swap") && is_op(ctx, &last[0], ">="),         \
+              replace_op(ctx, &last[0], " >=swap", 0))                         \
+    FUSE_RULE(1, streq(b->name, "*") && is_op(ctx, &last[0], "dup"),           \
+              replace_op(ctx, &last[0], " pow2", 0))                           \
+    /* Immediate-based fusion (2-slot lookback: [op_number, imm]) */           \
+    FUSE_RULE(2, streq(b->name, "/") && is_imm(last, 2.0),                     \
+              replace_op(ctx, &last[-1], " div2", 1))                          \
+    FUSE_RULE(2, streq(b->name, "*") && is_imm(last, 2.0),                     \
+              replace_op(ctx, &last[-1], " mult2", 1))                         \
+    FUSE_RULE(2, streq(b->name, "*") && is_imm(last, 0.5),                     \
+              replace_op(ctx, &last[-1], " div2", 1))                          \
+    FUSE_RULE(2, streq(b->name, "/") && is_imm(last, 0.5),                     \
+              replace_op(ctx, &last[-1], " mult2", 1))                         \
+    FUSE_RULE(2, streq(b->name, "*") && is_imm(last, -1.0),                    \
+              replace_op(ctx, &last[-1], "negate", 1))                         \
+    FUSE_RULE(2, streq(b->name, "/") && is_imm(last, -1.0),                    \
+              replace_op(ctx, &last[-1], "negate", 1))                         \
+    FUSE_RULE(2, streq(b->name, "**") && is_imm(last, 2.0),                    \
+              replace_op(ctx, &last[-1], " pow2", 1))                          \
+    FUSE_RULE(2,                                                               \
+              (streq(b->name, "**") || streq(b->name, "pow")) &&               \
+                  is_imm(last, 0.5),                                           \
+              replace_op(ctx, &last[-1], "sqrt", 1))                           \
+    FUSE_RULE(2, streq(b->name, " mult2") && last[-1].callback == op_number,   \
+              ({ last[0].number *= 2.0; }))                                    \
+    FUSE_RULE(3,                                                               \
+              streq(b->name, "-") && is_imm(last, 1.0) &&                      \
+                  is_op(ctx, &last[-2], " mult2"),                             \
+              replace_op(ctx, &last[-2], " ndc", 2))                           \
+    FUSE_RULE(4,                                                               \
+              streq(b->name, " div2") && is_op(ctx, &last[0], "+") &&          \
+                  is_imm(&last[-1], 1.0),                                      \
+              replace_op(ctx, &last[-3], " invndc", 3))
+
+#define PEEPHOLE_FOLD1_RULES                                                   \
+    FOLD1_RULE("sin", sin(x))                                                  \
+    FOLD1_RULE("cos", cos(x))                                                  \
+    FOLD1_RULE("tan", tan(x))                                                  \
+    FOLD1_RULE("log", log(fabs(x)))                                            \
+    FOLD1_RULE("exp", exp(x))                                                  \
+    FOLD1_RULE("sqrt", sqrt(fabs(x)))                                          \
+    FOLD1_RULE("floor", floor(x))                                              \
+    FOLD1_RULE("ceil", ceil(x))                                                \
+    FOLD1_RULE("abs", fabs(x))                                                 \
+    FOLD1_RULE("negate", -x)                                                   \
+    FOLD1_RULE("not", x != 0.0 ? 0.0 : 1.0)
+
+#define PEEPHOLE_FOLD_RULES                                                    \
+    FOLD_RULE("*", x *y)                                                       \
+    FOLD_RULE("+", x + y)                                                      \
+    FOLD_RULE("-", x - y)                                                      \
+    FOLD_RULE("/", y == 0.0 ? __builtin_inf() : x / y)                         \
+    FOLD_RULE("**", pow(fabs(x), y))                                           \
+    FOLD_RULE("atan2", atan2(x, y))                                            \
+    FOLD_RULE("max", fmax(x, y))                                               \
+    FOLD_RULE("min", fmin(x, y))                                               \
+    FOLD_RULE("mod", fmod(x, y))                                               \
+    FOLD_RULE("pow", pow(fabs(x), y))
+
+#define PEEPHOLE_DROP_RULES                                                    \
+    DROP_RULE(1, streq(b->name, "swap") && is_op(ctx, &last[0], "swap"), 1)    \
+    DROP_RULE(1, streq(b->name, "drop") && is_op(ctx, &last[0], "dup"), 1)     \
+    DROP_RULE(1, streq(b->name, "drop") && is_op(ctx, &last[0], "over"), 1)    \
+    DROP_RULE(1, streq(b->name, "negate") && is_op(ctx, &last[0], "negate"),   \
+              1)                                                               \
+    DROP_RULE(1, streq(b->name, "rot") && is_op(ctx, &last[0], "-rot"), 1)     \
+    DROP_RULE(1, streq(b->name, "-rot") && is_op(ctx, &last[0], "rot"), 1)     \
+    DROP_RULE(1, streq(b->name, "push") && is_op(ctx, &last[0], "pop"), 1)     \
+    DROP_RULE(1, streq(b->name, "pop") && is_op(ctx, &last[0], "push"), 1)     \
+    DROP_RULE(1, streq(b->name, ">r") && is_op(ctx, &last[0], "r>"), 1)        \
+    DROP_RULE(1, streq(b->name, "r>") && is_op(ctx, &last[0], ">r"), 1)        \
+    DROP_RULE(1, streq(b->name, " mult2") && is_op(ctx, &last[0], " div2"), 1) \
+    DROP_RULE(1, streq(b->name, " div2") && is_op(ctx, &last[0], " mult2"), 1) \
+    DROP_RULE(1, streq(b->name, "log") && is_op(ctx, &last[0], "exp"), 1)      \
+    DROP_RULE(2, streq(b->name, "+") && is_imm(last, 0.0), 2)                  \
+    DROP_RULE(2, streq(b->name, "-") && is_imm(last, 0.0), 2)                  \
+    DROP_RULE(2, streq(b->name, "*") && is_imm(last, 1.0), 2)                  \
+    DROP_RULE(2, streq(b->name, "/") && is_imm(last, 1.0), 2)                  \
+    DROP_RULE(2, streq(b->name, "drop") && last[-1].callback == op_number, 2)  \
+    DROP_RULE(1, streq(b->name, "abs") && is_op(ctx, &last[0], "abs"), 1)      \
+    DROP_RULE(1, streq(b->name, "abs") && is_op(ctx, &last[0], "exp"), 1)      \
+    DROP_RULE(1, streq(b->name, "abs") && is_op(ctx, &last[0], "sqrt"), 1)     \
+    DROP_RULE(1, streq(b->name, "floor") && is_op(ctx, &last[0], "floor"), 1)  \
+    DROP_RULE(1, streq(b->name, "ceil") && is_op(ctx, &last[0], "ceil"), 1)
+
+static inline bool is_op(const struct forth_ctx *ctx,
+                         const union forth_inst *inst,
+                         const char *name)
 {
-    union forth_inst *last =
-        forth_code_get_elem(code, forth_code_len(code) - 1);
-
-    if (streq(b->name, "+")) {
-        const struct forth_word *w = hash_find(ctx->words, "*");
-        assert(w != NULL);
-        assert(is_word_builtin(w));
-        if (last[0].callback == w->builtin->callback) {
-            w = hash_find(ctx->words, " fma");
-            assert(w != NULL);
-            assert(is_word_builtin(w));
-            last[0].callback = w->builtin->callback;
-            return true;
-        }
-    } else if (streq(b->name, "*")) {
-        const struct forth_builtin *prev_b =
-            find_builtin_by_callback(last[0].callback);
-        if (prev_b && streq(prev_b->name, "pi")) {
-            const struct forth_word *w = hash_find(ctx->words, " multpi");
-            assert(w != NULL);
-            assert(is_word_builtin(w));
-            last[0].callback = w->builtin->callback;
-            return true;
-        }
-    } else if (streq(b->name, "dup")) {
-        if (last[0].callback == b->callback) {
-            const struct forth_word *w = hash_find(ctx->words, " dupdup");
-            assert(w != NULL);
-            assert(is_word_builtin(w));
-            last[0].callback = w->builtin->callback;
-            return true;
-        }
-    } else if (streq(b->name, "swap")) {
-        const struct forth_word *w = hash_find(ctx->words, "-rot");
-        assert(w != NULL);
-        assert(is_word_builtin(w));
-        if (last[0].callback == w->builtin->callback) {
-            w = hash_find(ctx->words, " -rotswap");
-            last[0].callback = w->builtin->callback;
-            return true;
-        }
-
-        w = hash_find(ctx->words, ">=");
-        assert(w != NULL);
-        assert(is_word_builtin(w));
-        if (last[0].callback == w->builtin->callback) {
-            w = hash_find(ctx->words, " >=swap");
-            last[0].callback = w->builtin->callback;
-            return true;
-        }
-    } else if (streq(b->name, " div2")) {
-        const struct forth_word *w = hash_find(ctx->words, " multpi");
-        assert(w != NULL);
-        assert(is_word_builtin(w));
-        if (last[0].callback == w->builtin->callback) {
-            w = hash_find(ctx->words, " multhalfpi");
-            last[0].callback = w->builtin->callback;
-            return true;
-        }
-    }
-
-    return false;
+    const struct forth_word *w = hash_find(ctx->words, name);
+    assert(w && is_word_builtin(w));
+    return inst->callback == w->builtin->callback;
 }
 
-static bool peephole_n(struct forth_ctx *ctx,
-                       struct forth_code *code,
-                       const struct forth_builtin *b)
+static inline bool is_imm(const union forth_inst *last, double val)
 {
-    union forth_inst *last =
-        forth_code_get_elem(code, forth_code_len(code) - 1);
+    return last[-1].callback == op_number && last[0].number == val;
+}
 
-    if (streq(b->name, "/")) {
-        if (last[-1].callback == op_number && last[0].number == 2.0) {
-            const struct forth_word *w = hash_find(ctx->words, " div2");
-            assert(w != NULL);
-            assert(is_word_builtin(w));
-            last[-1].callback = w->builtin->callback;
-            code->base.elements--;
-            return true;
-        }
-    } else if (streq(b->name, "+")) {
-        if (forth_code_len(code) >= 4) {
-            if (last[-1].callback == op_number &&
-                last[-3].callback == op_number) {
-                last[-2].number += last[0].number;
-                code->base.elements -= 2;
-                return true;
-            }
-        }
-    } else if (streq(b->name, "-")) {
-        if (forth_code_len(code) >= 4) {
-            if (last[-1].callback == op_number &&
-                last[-3].callback == op_number) {
-                last[-2].number -= last[0].number;
-                code->base.elements -= 2;
-                return true;
-            }
-        }
-    } else if (streq(b->name, "/")) {
-        if (forth_code_len(code) >= 4) {
-            if (last[-1].callback == op_number &&
-                last[-3].callback == op_number) {
-                if (last[0].number == 0.0) {
-                    last[-2].number = __builtin_inf();
-                } else {
-                    last[-2].number /= last[0].number;
-                }
-                code->base.elements -= 2;
-                return true;
-            }
-        }
-    } else if (streq(b->name, "*")) {
-        if (last[-1].callback == op_number && last[0].number == 2.0) {
-            const struct forth_word *w = hash_find(ctx->words, " mult2");
-            assert(w != NULL);
-            assert(is_word_builtin(w));
-            last[-1].callback = w->builtin->callback;
-            code->base.elements--;
-            return true;
-        }
+#define replace_op(ctx_, target_, new_name_, shrink_by_)                       \
+    do {                                                                       \
+        const struct forth_word *w_ = hash_find((ctx_)->words, (new_name_));   \
+        assert(w_ && is_word_builtin(w_));                                     \
+        (target_)->callback = w_->builtin->callback;                           \
+        code->base.elements -= (shrink_by_);                                   \
+    } while (0)
 
-        if (forth_code_len(code) >= 4) {
-            if (last[-1].callback == op_number &&
-                last[-3].callback == op_number) {
-                last[-2].number *= last[0].number;
-                code->base.elements -= 2;
-                return true;
-            }
-        }
-    } else if (streq(b->name, "**")) {
-        if (last[-1].callback == op_number && last[0].number == 2.0) {
-            const struct forth_word *w = hash_find(ctx->words, " pow2");
-            assert(w != NULL);
-            assert(is_word_builtin(w));
-            last[-1].callback = w->builtin->callback;
-            code->base.elements--;
-            return true;
-        }
-    } else if (streq(b->name, " mult2")) {
-        if (last[-1].callback == op_number) {
-            last[0].number *= 2;
-            return true;
+static bool try_peephole_rules(struct forth_ctx *ctx,
+                               struct forth_code *code,
+                               const struct forth_builtin *b)
+{
+    size_t len = forth_code_len(code);
+    if (!len)
+        return false;
+
+    if (len >= 2) {
+        union forth_inst *prev = forth_code_get_elem(code, len - 2);
+        if (prev[0].callback == op_number) {
+            double x = prev[1].number;
+#define FOLD1_RULE(op_name_, expr_)                                            \
+    if (streq(b->name, (op_name_))) {                                          \
+        prev[1].number = (expr_);                                              \
+        return true;                                                           \
+    }
+            PEEPHOLE_FOLD1_RULES
+#undef FOLD1_RULE
         }
     }
+
+    union forth_inst *last = forth_code_get_elem(code, len - 1);
+
+    if (len >= 4 && last[-1].callback == op_number &&
+        last[-3].callback == op_number) {
+        double x = last[-2].number;
+        double y = last[0].number;
+
+#define FOLD_RULE(op_name_, expr_)                                             \
+    if (streq(b->name, (op_name_))) {                                          \
+        last[-2].number = (expr_);                                             \
+        code->base.elements -= 2;                                              \
+        return true;                                                           \
+    }
+        PEEPHOLE_FOLD_RULES
+#undef FOLD_RULE
+    }
+
+#define DROP_RULE(min_len_, cond_, shrink_by_)                                 \
+    if (len >= (min_len_) && (cond_)) {                                        \
+        code->base.elements -= (shrink_by_);                                   \
+        return true;                                                           \
+    }
+    PEEPHOLE_DROP_RULES
+#undef DROP_RULE
+
+#define FUSE_RULE(min_len_, cond_, action_)                                    \
+    if (len >= (min_len_) && (cond_)) {                                        \
+        action_;                                                               \
+        return true;                                                           \
+    }
+    PEEPHOLE_FUSION_RULES
+#undef FUSE_RULE
 
     return false;
 }
 
 static bool peephole(struct forth_ctx *ctx)
 {
-    /* FIXME: constprop? */
-    /* FIXME: This is small enough that the current implementation is
-     * fine, but if we end up adding quite a bit more rules, we should
-     * look into making the rule declaration a bit better. */
-    /* FIXME: This should look at the generated code after inlining to
-     * match code between words.  This isn't currently possible because
-     * of branching with if/else/then, but we can make it work by
-     * peepholing the op_nop instruction instead of handling it inside
-     * the inliner. */
-    /* FIXME: Other optimizations are possible -- for instance, a
-     * constant folding step seems trivial to do.  However, things like
-     * strength reduction are a bit tricky considering all numbers are
-     * floating pointing numbers (even if they're double precision).
-     * More sophisticated techniques could be employed but with the
-     * simplistic implementation of this compiler, it might not be
-     * worth the trouble.  */
     struct forth_code *code = &ctx->defining_word->code;
     struct forth_code orig_code = *code;
     union forth_inst *inst;
@@ -674,17 +679,9 @@ static bool peephole(struct forth_ctx *ctx)
         const struct forth_builtin *b =
             find_builtin_by_callback(inst->callback);
         if (b) {
-            if (forth_code_len(code) > 1) {
-                if (peephole_1(ctx, code, b)) {
-                    modified = true;
-                    continue;
-                }
-            }
-            if (forth_code_len(code) > 2) {
-                if (peephole_n(ctx, code, b)) {
-                    modified = true;
-                    continue;
-                }
+            if (try_peephole_rules(ctx, code, b)) {
+                modified = true;
+                continue;
             }
         }
 
@@ -700,14 +697,12 @@ static bool peephole(struct forth_ctx *ctx)
             has_imm = true;
         } else if (inst->callback == op_jump) {
             union forth_inst *if_inst = forth_code_get_elem(code, JS_POP());
-            if_inst->pc = forth_code_len(code) +
-                          forth_code_get_elem_index(code, if_inst) - 2;
-
+            if_inst->pc = (forth_code_len(code) + 1) -
+                          (forth_code_get_elem_index(code, if_inst) - 1);
             JS_PUSH(forth_code_len(code));
             has_imm = true;
         } else if (inst->callback == op_nop) {
-            union forth_inst *else_inst =
-                forth_code_get_elem(code, JS_POP());
+            union forth_inst *else_inst = forth_code_get_elem(code, JS_POP());
             else_inst->pc = forth_code_len(code) -
                             forth_code_get_elem_index(code, else_inst) + 1;
         } else if (inst->callback == op_number) {
@@ -918,8 +913,8 @@ finish:
     if (!inline_calls(ctx))
         return false;
 
-    if (peephole(ctx))
-        peephole(ctx);
+    while (peephole(ctx))
+        ;
 
 #if defined(DUMP_CODE)
     dump_code(&ctx->main->code);
@@ -1544,15 +1539,15 @@ BUILTIN(" div2", 1, 1)
     NEXT();
 }
 
-BUILTIN(" multpi", 1, 1)
+BUILTIN(" ndc", 1, 1)
 {
-    *(d_stack - 1) *= M_PI;
+    *(d_stack - 1) = fma(*(d_stack - 1), 2.0, -1.0);
     NEXT();
 }
 
-BUILTIN(" multhalfpi", 1, 1)
+BUILTIN(" invndc", 1, 1)
 {
-    *(d_stack - 1) *= M_PI / 2.0;
+    *(d_stack - 1) = fma(*(d_stack - 1), 0.5, 0.5);
     NEXT();
 }
 
