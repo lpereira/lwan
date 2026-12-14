@@ -2167,7 +2167,7 @@ BUILTIN(">", 1, 2)
 {
     double v1 = POP_D();
     double v2 = POP_D();
-    PUSH_D(v1 > v2 ? 1.0 : 0.0);
+    PUSH_D(v2 > v1 ? 1.0 : 0.0);
     NEXT();
 }
 
@@ -2175,7 +2175,7 @@ BUILTIN("<", 1, 2)
 {
     double v1 = POP_D();
     double v2 = POP_D();
-    PUSH_D(v1 < v2 ? 1.0 : 0.0);
+    PUSH_D(v2 < v1 ? 1.0 : 0.0);
     NEXT();
 }
 
@@ -2183,7 +2183,7 @@ BUILTIN(">=", 1, 2)
 {
     double v1 = POP_D();
     double v2 = POP_D();
-    PUSH_D(v1 >= v2 ? 1.0 : 0.0);
+    PUSH_D(v2 >= v1 ? 1.0 : 0.0);
     NEXT();
 }
 
@@ -2193,7 +2193,7 @@ BUILTIN(" >=swap", 2, 3)
     double v2 = POP_D();
     double v3 = POP_D();
 
-    PUSH_D(v1 >= v2 ? 1.0 : 0.0);
+    PUSH_D(v2 >= v1 ? 1.0 : 0.0);
     PUSH_D(v3);
     NEXT();
 }
@@ -2202,7 +2202,7 @@ BUILTIN("<=", 1, 2)
 {
     double v1 = POP_D();
     double v2 = POP_D();
-    PUSH_D(v1 <= v2 ? 1.0 : 0.0);
+    PUSH_D(v2 <= v1 ? 1.0 : 0.0);
     NEXT();
 }
 
@@ -2223,10 +2223,10 @@ BUILTIN(" fma", 1, 3)
 
 BUILTIN(" fms", 1, 3)
 {
-    double s = POP_D();
     double m1 = POP_D();
     double m2 = POP_D();
-    PUSH_D(fma(m1, m2, -s));
+    double a = POP_D();
+    PUSH_D(fma(-m1, m2, a));
     NEXT();
 }
 
