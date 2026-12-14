@@ -120,18 +120,23 @@ LWAN_HANDLER_ROUTE(twister, "/")
 
     GifBegin(writer, response->buffer, 64, 64, 2, 8, true);
 
+    struct forth_vars vars = {
+        .t = current_time,
+        .dt = 0,
+    };
+    forth_run_frame(f, &vars);
+
     for (int frame = 0; frame < 1000; frame++) {
         for (int x = 0; x < 64; x++) {
             for (int y = 0; y < 64; y++) {
                 uint8_t *pixel = &frame_buffer[4 * (y * 64 + x)];
 
-                struct forth_vars vars = {
-                    .x = x / 64.,
-                    .y = y / 64.,
-                    .t = current_time,
-                };
+                vars.x = x / 64.;
+                vars.y = y / 64.;
+
                 if (!forth_run(f, &vars))
                     return HTTP_INTERNAL_ERROR;
+
                 switch (forth_d_stack_len(f, &vars)) {
                 case 3:
                     pixel[3] = 0;

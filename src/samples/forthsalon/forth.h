@@ -34,9 +34,12 @@ struct forth_vars {
     double *final_r_stack_ptr;
     double *final_d_stack_ptr;
     double *r_stack;
+
+    bool frame_cached;
 };
 
 bool forth_run(struct forth_ctx *ctx, struct forth_vars *vars);
+bool forth_run_frame(struct forth_ctx *ctx, struct forth_vars *vars);
 bool forth_parse_string(struct forth_ctx *ctx, const char *code);
 void forth_free(struct forth_ctx *ctx);
 struct forth_ctx *forth_new(void);
