@@ -67,7 +67,7 @@ static double elapsed_time_ms(const struct timespec then)
         diff.tv_nsec += 1000000000l;
     }
 
-    return (double)diff.tv_sec / 1000.0 + (double)diff.tv_nsec / 1000000.0;
+    return (double)diff.tv_sec * 1000.0 + (double)diff.tv_nsec / 1000000.0;
 }
 
 LWAN_HANDLER_ROUTE(benchmark, "/benchmark")
@@ -78,20 +78,32 @@ LWAN_HANDLER_ROUTE(benchmark, "/benchmark")
     if (!forth_parse_string(f, twister))
         return HTTP_INTERNAL_ERROR;
 
+    const int n_frames = 100;
+    const int width = 256, height = 256;
     struct timespec before = current_precise_monotonic_timespec();
-    for (int i = 0; i < 100000; i++) {
-        struct forth_vars vars = {
-            .x = i / 64.,
-            .y = i / 64.,
-            .t = 0,
-        };
-        if (!forth_run(f, &vars))
-            return HTTP_INTERNAL_ERROR;
+
+    for (int frame = 0; frame < n_frames; frame++) {
+        struct forth_vars vars = {.t = frame * 0.016, .dt = 0.016};
+        forth_run_frame(f, &vars);
+
+        for (int y = 0; y < height; y++) {
+            vars.y = (double)y / height;
+            forth_run_row(f, &vars);
+
+            for (int x = 0; x < width; x++) {
+                vars.x = (double)x / width;
+                if (!forth_run(f, &vars))
+                    return HTTP_INTERNAL_ERROR;
+            }
+        }
     }
 
+    double ms = elapsed_time_ms(before);
+
     response->mime_type = "text/plain";
-    lwan_strbuf_printf(response->buffer, "elapsed time: %lfms",
-                       elapsed_time_ms(before));
+    lwan_strbuf_printf(response->buffer,
+                       "100 frames (256x256): %.2f ms (%.3f ms/frame, %.1f Mpixels/s)",
+                       ms, ms / n_frames, (n_frames * width * height) / (ms * 1000.0));
 
     return HTTP_OK;
 }
@@ -106,7 +118,7 @@ LWAN_HANDLER_ROUTE(twister, "/")
     if (!forth_parse_string(f, twister))
         return HTTP_INTERNAL_ERROR;
 
-    uint8_t *frame_buffer = coro_malloc(request->conn->coro, 64 * 64 * 4);
+    uint8_t *frame_buffer = coro_malloc(request->conn->coro, 256 * 256 * 4);
     if (!frame_buffer)
         return HTTP_INTERNAL_ERROR;
 
@@ -118,21 +130,24 @@ LWAN_HANDLER_ROUTE(twister, "/")
     GifWriter *writer = coro_malloc_full(request->conn->coro, sizeof(*writer),
                                          destroy_gif_writer);
 
-    GifBegin(writer, response->buffer, 64, 64, 2, 8, true);
+    GifBegin(writer, response->buffer, 256, 256, 2, 8, true);
 
     struct forth_vars vars = {
-        .t = current_time,
         .dt = 0,
     };
-    forth_run_frame(f, &vars);
 
     for (int frame = 0; frame < 1000; frame++) {
-        for (int x = 0; x < 64; x++) {
-            for (int y = 0; y < 64; y++) {
-                uint8_t *pixel = &frame_buffer[4 * (y * 64 + x)];
+        vars.t = current_time;
+        forth_run_frame(f, &vars);
 
-                vars.x = x / 64.;
-                vars.y = y / 64.;
+        for (int y = 0; y < 256; y++) {
+            vars.y = y / 256.;
+            forth_run_row(f, &vars);
+
+            for (int x = 0; x < 256; x++) {
+                uint8_t *pixel = &frame_buffer[4 * (y * 256 + x)];
+
+                vars.x = x / 256.;
 
                 if (!forth_run(f, &vars))
                     return HTTP_INTERNAL_ERROR;
@@ -156,7 +171,7 @@ LWAN_HANDLER_ROUTE(twister, "/")
             }
         }
 
-        GifWriteFrame(writer, frame_buffer, 64, 64, 2, 8, true);
+        GifWriteFrame(writer, frame_buffer, 256, 256, 2, 8, true);
         lwan_response_send_chunk(request);
         lwan_request_sleep(request, 16);
         current_time += .016;
