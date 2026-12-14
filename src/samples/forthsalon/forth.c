@@ -1360,7 +1360,8 @@ static bool outline_subroutines(struct forth_ctx *ctx)
 
     size_t best_s = 0, best_e = 0, best_gain = 0;
     for (size_t i = 0; i < n_bounds; i++) {
-        if (!ok_bound[i])
+        if (!ok_bound[i] || i + 2 >= n_bounds || !ok_bound[i + 1] ||
+            !ok_bound[i + 2])
             continue;
         for (size_t j = i + 3; j < n_bounds && ok_bound[j - 1]; j++) {
             size_t slen = bounds[j] - bounds[i];
@@ -1399,17 +1400,26 @@ static bool outline_subroutines(struct forth_ctx *ctx)
     if (!best_gain)
         return false;
     size_t slen = best_e - best_s;
+    size_t orig_len = forth_code_len(code);
+    size_t *pc_map = calloc(orig_len + 1, sizeof(*pc_map));
+    if (UNLIKELY(!pc_map))
+        return false;
+
     struct forth_code orig_code = *code;
     forth_code_init(code);
 
     /* Emit main body with op_call placeholders (pc patched once sub_start is
      * known) */
     size_t call_sites[64], n_calls = 0;
+    size_t old_call_sites[64], old_call_targets[64], n_old_calls = 0;
+    for (size_t pc = 0; pc < ctx->pixel_entry_pc; pc++)
+        pc_map[pc] = pc;
     if (!emit_slice(ctx, &orig_code, 0, ctx->pixel_entry_pc))
         goto oom;
     for (size_t pc = ctx->pixel_entry_pc; pc < halt_pc;) {
         const union forth_inst *inst = forth_code_get_elem(&orig_code, pc);
         size_t step = inst_step(inst);
+        pc_map[pc] = forth_code_len(code);
         if (pc + slen <= halt_pc && n_calls < 64 && is_outlinable_inst(inst) &&
             !memcmp(forth_code_get_elem(&orig_code, best_s), inst,
                     slen * sizeof(union forth_inst))) {
@@ -1417,14 +1427,22 @@ static bool outline_subroutines(struct forth_ctx *ctx)
             EMIT(.pc = 0);
             pc += slen;
         } else {
+            if (inst->callback == op_call) {
+                assert(n_old_calls < N_ELEMENTS(old_call_sites));
+                old_call_sites[n_old_calls] = forth_code_len(code);
+                old_call_targets[n_old_calls] = pc + inst[1].pc;
+                n_old_calls++;
+            }
             if (!emit_slice(ctx, &orig_code, pc, pc + step))
                 goto oom;
             pc += step;
         }
     }
     /* Copy op_halt and any previously outlined subroutines */
-    if (!emit_slice(ctx, &orig_code, halt_pc, forth_code_len(&orig_code)))
-        goto oom;
+    for (size_t pc = halt_pc; pc < orig_len; pc++) {
+        pc_map[pc] = forth_code_len(code);
+        EMIT(.pc = forth_code_get_elem(&orig_code, pc)->pc);
+    }
 
     /* Append new subroutine + op_ret at the end, then patch relative call
      * offsets */
@@ -1433,14 +1451,20 @@ static bool outline_subroutines(struct forth_ctx *ctx)
         goto oom;
     EMIT(.callback = op_ret);
 
+    for (size_t c = 0; c < n_old_calls; c++)
+        forth_code_get_elem(code, old_call_sites[c] + 1)->pc =
+            pc_map[old_call_targets[c]] - old_call_sites[c];
+
     for (size_t c = 0; c < n_calls; c++)
         forth_code_get_elem(code, call_sites[c] + 1)->pc =
             sub_start - call_sites[c];
 
+    free(pc_map);
     forth_code_reset(&orig_code);
     return true;
 
 oom:
+    free(pc_map);
     forth_code_reset(&orig_code);
     return false;
 }
@@ -1454,11 +1478,15 @@ static bool peephole(struct forth_ctx *ctx)
     size_t jump_stack[64];
     size_t *j = jump_stack;
     size_t call_orig_pc[64], call_new_pc[64], n_calls = 0;
-    size_t orig_halt_pc = 0, new_halt_pc = 0;
+    size_t orig_len = forth_code_len(&orig_code);
+    size_t *pc_map = calloc(orig_len, sizeof(*pc_map));
+    if (UNLIKELY(!pc_map))
+        return false;
 
     forth_code_init(code);
 
     LWAN_ARRAY_FOREACH (&orig_code, inst) {
+        pc_map[forth_code_get_elem_index(&orig_code, inst)] = forth_code_len(code);
         const struct forth_builtin *b =
             find_builtin_by_callback(inst->callback);
         if (b) {
@@ -1493,6 +1521,7 @@ static bool peephole(struct forth_ctx *ctx)
         }
 
         size_t emitted_pc = EMIT(.pc = inst->pc);
+        pc_map[forth_code_get_elem_index(&orig_code, inst)] = emitted_pc;
 
         bool has_imm = false;
         if (inst->callback == op_jump_if) {
@@ -1515,9 +1544,6 @@ static bool peephole(struct forth_ctx *ctx)
             call_new_pc[n_calls] = emitted_pc;
             n_calls++;
             has_imm = true;
-        } else if (inst->callback == op_halt) {
-            orig_halt_pc = forth_code_get_elem_index(&orig_code, inst);
-            new_halt_pc = emitted_pc;
         } else if (inst->callback == op_number ||
                    inst->callback == op_cache_save ||
                    inst->callback == op_cache_load ||
@@ -1532,15 +1558,17 @@ static bool peephole(struct forth_ctx *ctx)
     }
 
     for (size_t c = 0; c < n_calls; c++) {
-        size_t new_target = new_halt_pc + (call_orig_pc[c] - orig_halt_pc);
+        size_t new_target = pc_map[call_orig_pc[c]];
         forth_code_get_elem(code, call_new_pc[c] + 1)->pc =
             new_target - call_new_pc[c];
     }
 
+    free(pc_map);
     forth_code_reset(&orig_code);
     return modified;
 
 oom:
+    free(pc_map);
     forth_code_reset(&orig_code);
     return false;
 }
