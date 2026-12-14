@@ -646,6 +646,18 @@ static struct forth_word *new_user_word(struct forth_ctx *ctx, const char *name)
               replace_op(ctx, &last[0], " >=swap", 0))                         \
     FUSE_RULE(1, streq(b->name, "*") && is_op(ctx, &last[0], "dup"),           \
               replace_op(ctx, &last[0], " pow2", 0))                           \
+    FUSE_RULE(1, streq(b->name, "min") && is_op(ctx, &last[0], "max"),         \
+              replace_op(ctx, &last[0], " clamp", 0))                          \
+    FUSE_RULE(1, streq(b->name, "max") && is_op(ctx, &last[0], "min"),         \
+              replace_op(ctx, &last[0], " clamp", 0))                          \
+    FUSE_RULE(1, streq(b->name, "*") && is_op(ctx, &last[0], "<"),             \
+              replace_op(ctx, &last[0], " lt_mul", 0))                         \
+    FUSE_RULE(1, streq(b->name, "*") && is_op(ctx, &last[0], ">"),             \
+              replace_op(ctx, &last[0], " gt_mul", 0))                         \
+    FUSE_RULE(1, streq(b->name, "*") && is_op(ctx, &last[0], "<="),            \
+              replace_op(ctx, &last[0], " le_mul", 0))                         \
+    FUSE_RULE(1, streq(b->name, "*") && is_op(ctx, &last[0], ">="),            \
+              replace_op(ctx, &last[0], " ge_mul", 0))                         \
     /* Immediate-based fusion (2-slot lookback: [op_number, imm]) */           \
     FUSE_RULE(2, streq(b->name, "/") && is_imm(last, 2.0),                     \
               replace_op(ctx, &last[-1], " div2", 1))                          \
@@ -671,6 +683,14 @@ static struct forth_word *new_user_word(struct forth_ctx *ctx, const char *name)
               streq(b->name, "-") && is_imm(last, 1.0) &&                      \
                   is_op(ctx, &last[-2], " mult2"),                             \
               replace_op(ctx, &last[-2], " ndc", 2))                           \
+    FUSE_RULE(3,                                                               \
+              streq(b->name, "min") && last[-1].callback == op_number &&       \
+                  is_op(ctx, &last[-2], "max"),                                \
+              replace_op(ctx, &last[-2], " clamp", 0))                         \
+    FUSE_RULE(3,                                                               \
+              streq(b->name, "max") && last[-1].callback == op_number &&       \
+                  is_op(ctx, &last[-2], "min"),                                \
+              replace_op(ctx, &last[-2], " clamp", 0))                         \
     FUSE_RULE(4,                                                               \
               streq(b->name, " div2") && is_op(ctx, &last[0], "+") &&          \
                   is_imm(&last[-1], 1.0),                                      \
@@ -2208,6 +2228,53 @@ BUILTIN("min", 1, 2)
 BUILTIN("max", 1, 2)
 {
     PUSH_D(fmax(POP_D(), POP_D()));
+    NEXT();
+}
+
+BUILTIN(" clamp", 1, 3)
+{
+    double b1 = POP_D();
+    double b2 = POP_D();
+    double v = POP_D();
+    double lo = fmin(b1, b2);
+    double hi = fmax(b1, b2);
+    PUSH_D(fmin(fmax(v, lo), hi));
+    NEXT();
+}
+
+BUILTIN(" lt_mul", 1, 3)
+{
+    double rhs = POP_D();
+    double lhs = POP_D();
+    double v = POP_D();
+    PUSH_D(lhs < rhs ? v : 0.0);
+    NEXT();
+}
+
+BUILTIN(" gt_mul", 1, 3)
+{
+    double rhs = POP_D();
+    double lhs = POP_D();
+    double v = POP_D();
+    PUSH_D(lhs > rhs ? v : 0.0);
+    NEXT();
+}
+
+BUILTIN(" le_mul", 1, 3)
+{
+    double rhs = POP_D();
+    double lhs = POP_D();
+    double v = POP_D();
+    PUSH_D(lhs <= rhs ? v : 0.0);
+    NEXT();
+}
+
+BUILTIN(" ge_mul", 1, 3)
+{
+    double rhs = POP_D();
+    double lhs = POP_D();
+    double v = POP_D();
+    PUSH_D(lhs >= rhs ? v : 0.0);
     NEXT();
 }
 
