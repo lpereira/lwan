@@ -148,13 +148,31 @@ void lwan_response_websocket_write_binary(struct lwan_request *request)
     lwan_response_websocket_write(request, WS_OPCODE_BINARY);
 }
 
+static void abort_mid_frame(struct lwan_request *request)
+{
+    lwan_log_debug("Client shut the connection down mid-frame, aborting");
+    coro_yield(request->conn->coro, CONN_CORO_ABORT);
+    __builtin_unreachable();
+}
+
+static void recv_or_abort(struct lwan_request *request,
+                          void *buf,
+                          size_t len,
+                          int flags)
+{
+    const ssize_t r = lwan_recv(request, buf, len, flags);
+
+    if (UNLIKELY(r < 0 || (size_t)r != len))
+        abort_mid_frame(request);
+}
+
 static size_t get_frame_length(struct lwan_request *request, uint16_t header)
 {
     uint64_t len;
 
     switch (header & 0x7f) {
     case 0x7e:
-        lwan_recv(request, &len, 2, 0);
+        recv_or_abort(request, &len, 2, 0);
         len = (uint64_t)ntohs((uint16_t)len);
 
         if (len < 0x7e) {
@@ -166,7 +184,7 @@ static size_t get_frame_length(struct lwan_request *request, uint16_t header)
 
         return (size_t)len;
     case 0x7f:
-        lwan_recv(request, &len, 8, 0);
+        recv_or_abort(request, &len, 8, 0);
         len = be64toh(len);
 
         if (UNLIKELY(len > SSIZE_MAX)) {
@@ -303,7 +321,7 @@ ping_pong(struct lwan_request *request, uint16_t header, enum ws_opcode opcode)
     }
 
     if (opcode == WS_OPCODE_PING) {
-        lwan_recv(request, msg, len + 4, 0);
+        recv_or_abort(request, msg, len + 4, 0);
         unmask(msg + 4, len, msg);
         write_websocket_frame(request, WS_MASKED | WS_OPCODE_PONG, msg, len);
     } else {
@@ -311,7 +329,7 @@ ping_pong(struct lwan_request *request, uint16_t header, enum ws_opcode opcode)
          * ignore this if it happens." */
 
         /* FIXME: should we care about the contents of PONG packets? */
-        lwan_recv(request, msg, len + 4, MSG_TRUNC);
+        recv_or_abort(request, msg, len + 4, MSG_TRUNC);
     }
 }
 
@@ -359,6 +377,8 @@ next_frame:
                       MSG_DONTWAIT | MSG_NOSIGNAL);
     if (UNLIKELY(r < 0))
         return errno;
+    if (UNLIKELY((size_t)r != sizeof(header)))
+        return ECONNRESET;
     header = htons(header);
     continuation = false;
 
@@ -421,7 +441,9 @@ next_frame:
         {.iov_base = mask, .iov_len = sizeof(mask)},
         {.iov_base = msg, .iov_len = frame_len},
     };
-    lwan_readv(request, vec, N_ELEMENTS(vec));
+    const ssize_t n_read = lwan_readv(request, vec, N_ELEMENTS(vec));
+    if (UNLIKELY(n_read < 0 || (size_t)n_read != sizeof(mask) + frame_len))
+        abort_mid_frame(request);
     unmask(msg, frame_len, mask);
 
     if (continuation && !(header & 0x8000))
