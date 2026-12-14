@@ -27,6 +27,9 @@ struct forth_vars {
     double t, dt;
 
     double memory[16];
+    double cse_cache[16];
+    void *c_stack[16];
+    void **c_sp;
 
     double *final_r_stack_ptr;
     double *final_d_stack_ptr;
