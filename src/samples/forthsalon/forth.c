@@ -1513,10 +1513,11 @@ BUILTIN("abs", 1, 1)
     NEXT();
 }
 
-BUILTIN("pi", 1, 0)
+BUILTIN_COMPILER("pi")
 {
-    PUSH_D(M_PI);
-    NEXT();
+    EMIT(.callback = op_number);
+    EMIT(.number = M_PI);
+    return code;
 }
 
 BUILTIN("random", 1, 0)
