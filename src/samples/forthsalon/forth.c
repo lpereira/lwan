@@ -1458,8 +1458,9 @@ static bool outline_subroutines(struct forth_ctx *ctx)
     return true;
 
 oom:
+    forth_code_reset(code);
+    *code = orig_code;
     free(pc_map);
-    forth_code_reset(&orig_code);
     return false;
 }
 
@@ -1562,8 +1563,9 @@ static bool peephole(struct forth_ctx *ctx)
     return modified;
 
 oom:
+    forth_code_reset(code);
+    *code = orig_code;
     free(pc_map);
-    forth_code_reset(&orig_code);
     return false;
 }
 
