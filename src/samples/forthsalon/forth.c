@@ -907,15 +907,16 @@ finish:
     if (!inline_calls(ctx))
         return false;
 
+    if (!check_stack_effects(ctx, ctx->main))
+        return false;
+
     while (peephole(ctx))
         ;
 
 #if defined(DUMP_CODE)
     dump_code(&ctx->main->code);
 #endif
-
-    if (!check_stack_effects(ctx, ctx->main))
-        return false;
+    assert(check_stack_effects(ctx, ctx->main));
 
     return true;
 }
