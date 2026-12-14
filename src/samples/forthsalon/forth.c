@@ -627,10 +627,28 @@ static struct forth_word *new_user_word(struct forth_ctx *ctx, const char *name)
         union forth_inst *emitted =                                            \
             forth_code_append(&ctx->defining_word->code);                      \
         if (UNLIKELY(!emitted))                                                \
-            return NULL;                                                       \
+            return 0;                                                          \
         *emitted = (union forth_inst){arg};                                    \
         forth_code_get_elem_index(&ctx->defining_word->code, emitted);         \
     })
+
+static inline size_t inst_step(const union forth_inst *inst)
+{
+    return (inst->callback == op_number || inst->callback == op_cache_load ||
+            inst->callback == op_cache_save || inst->callback == op_cache_tee ||
+            inst->callback == op_jump_if || inst->callback == op_jump ||
+            inst->callback == op_call) ? 2 : 1;
+}
+
+static bool emit_slice(struct forth_ctx *ctx,
+                       const struct forth_code *src,
+                       size_t start,
+                       size_t end)
+{
+    for (size_t k = start; k < end; k++)
+        EMIT(.pc = forth_code_get_elem(src, k)->pc);
+    return true;
+}
 
 #define PEEPHOLE_FUSION_RULES                                                  \
     /* Strength reduction & instruction fusion (1-slot lookback) */            \
@@ -891,9 +909,10 @@ static size_t collect_pure_spans(const struct forth_code *code,
         if (inst->callback == op_jump_if || inst->callback == op_jump ||
             inst->callback == op_nop || inst->callback == op_halt ||
             inst->callback == op_frame_halt || inst->callback == op_row_halt ||
-            inst->callback == op_cache_save || inst->callback == op_cache_tee) {
+            inst->callback == op_cache_save || inst->callback == op_cache_tee ||
+            inst->callback == op_call || inst->callback == op_ret) {
             sp = 0;
-            i += (inst->callback == op_frame_halt || inst->callback == op_nop || inst->callback == op_halt) ? 1 : 2;
+            i += inst_step(inst);
             continue;
         }
         const struct forth_builtin *b = find_builtin_by_callback(inst->callback);
@@ -965,6 +984,50 @@ static size_t collect_pure_spans(const struct forth_code *code,
     return n_out;
 }
 
+static bool apply_cse_hoist(struct forth_ctx *ctx,
+                            size_t scan_start,
+                            size_t base_slot,
+                            const struct cse_span *spans,
+                            size_t n_spans,
+                            const size_t *chosen,
+                            size_t n_chosen,
+                            const int *slot_of,
+                            int halt_mode) /* 0: none, 1: frame_halt, 2: row_halt */
+{
+    struct forth_code *code = &ctx->main->code;
+    struct forth_code orig_code = *code;
+    forth_code_init(code);
+
+    if (!emit_slice(ctx, &orig_code, 0, scan_start))
+        return false;
+    for (size_t c = 0; c < n_chosen; c++) {
+        if (!emit_slice(ctx, &orig_code, spans[chosen[c]].start, spans[chosen[c]].end))
+            return false;
+        EMIT(.callback = op_cache_save);
+        EMIT(.pc = base_slot + c);
+    }
+    if (halt_mode) {
+        EMIT(.callback = (halt_mode == 2) ? op_row_halt : op_frame_halt);
+        ctx->pixel_entry_pc = forth_code_len(code);
+        if (halt_mode == 1)
+            ctx->row_entry_pc = ctx->pixel_entry_pc;
+    }
+    for (size_t pc = scan_start; pc < forth_code_len(&orig_code); ) {
+        int hit = -1;
+        for (size_t i = 0; i < n_spans; i++)
+            if (slot_of[i] >= 0 && spans[i].start == pc) { hit = (int)i; break; }
+        if (hit >= 0) {
+            EMIT(.callback = op_cache_load);
+            EMIT(.pc = base_slot + (size_t)slot_of[hit]);
+            pc = spans[hit].end;
+        } else {
+            EMIT(.pc = forth_code_get_elem(&orig_code, pc++)->pc);
+        }
+    }
+    forth_code_reset(&orig_code);
+    return true;
+}
+
 static bool hoist_invariants(struct forth_ctx *ctx, bool row_pass)
 {
     struct cse_span spans[256];
@@ -975,14 +1038,14 @@ static bool hoist_invariants(struct forth_ctx *ctx, bool row_pass)
         const union forth_inst *inst = forth_code_get_elem(code, pc);
         if (inst->callback == op_cache_save || inst->callback == op_cache_tee)
             base_slot++;
-        pc += (inst->callback == op_number || inst->callback == op_cache_save ||
-               inst->callback == op_cache_tee || inst->callback == op_cache_load) ? 2 : 1;
+        pc += inst_step(inst);
     }
     size_t n = collect_pure_spans(code, scan_start, forth_code_len(code), spans, N_ELEMENTS(spans));
-    size_t chosen[32], slot_of[256], n_chosen = 0;
+    size_t chosen[32], n_chosen = 0;
+    int slot_of[256];
 
     for (size_t i = 0; i < n; i++) {
-        slot_of[i] = 32;
+        slot_of[i] = -1;
         bool match = row_pass ? spans[i].row_only : spans[i].frame_only;
         if (!match)
             continue;
@@ -1003,50 +1066,20 @@ static bool hoist_invariants(struct forth_ctx *ctx, bool row_pass)
                 !memcmp(forth_code_get_elem(code, spans[prev].start),
                         forth_code_get_elem(code, spans[i].start),
                         slen * sizeof(union forth_inst))) {
-                slot_of[i] = c;
+                slot_of[i] = (int)c;
                 break;
             }
         }
-        if (slot_of[i] == 32 && n_chosen < 32) {
-            slot_of[i] = n_chosen;
+        if (slot_of[i] < 0 && n_chosen < 32) {
+            slot_of[i] = (int)n_chosen;
             chosen[n_chosen++] = i;
         }
     }
     if (!n_chosen)
         return false;
 
-    struct forth_code out;
-    forth_code_init(&out);
-    for (size_t k = 0; k < scan_start; k++)
-        *forth_code_append(&out) = *forth_code_get_elem(code, k);
-    for (size_t c = 0; c < n_chosen; c++) {
-        struct cse_span sp = spans[chosen[c]];
-        for (size_t k = sp.start; k < sp.end; k++)
-            *forth_code_append(&out) = *forth_code_get_elem(code, k);
-        *forth_code_append(&out) = (union forth_inst){.callback = op_cache_save};
-        *forth_code_append(&out) = (union forth_inst){.pc = base_slot + c};
-    }
-    *forth_code_append(&out) =
-        (union forth_inst){.callback = row_pass ? op_row_halt : op_frame_halt};
-    ctx->pixel_entry_pc = forth_code_len(&out);
-    if (!row_pass)
-        ctx->row_entry_pc = ctx->pixel_entry_pc;
-
-    for (size_t pc = scan_start; pc < forth_code_len(code); ) {
-        size_t hit = n;
-        for (size_t i = 0; i < n; i++)
-            if (slot_of[i] < 32 && spans[i].start == pc) { hit = i; break; }
-        if (hit < n) {
-            *forth_code_append(&out) = (union forth_inst){.callback = op_cache_load};
-            *forth_code_append(&out) = (union forth_inst){.pc = base_slot + slot_of[hit]};
-            pc = spans[hit].end;
-        } else {
-            *forth_code_append(&out) = *forth_code_get_elem(code, pc++);
-        }
-    }
-    forth_code_reset(code);
-    *code = out;
-    return true;
+    return apply_cse_hoist(ctx, scan_start, base_slot, spans, n,
+                           chosen, n_chosen, slot_of, row_pass ? 2 : 1);
 }
 
 static bool outline_common_subexprs(struct forth_ctx *ctx, bool row_pass)
@@ -1062,13 +1095,9 @@ static bool outline_common_subexprs(struct forth_ctx *ctx, bool row_pass)
     size_t base_slot = 0;
     for (size_t i = 0; i < forth_code_len(code); ) {
         const union forth_inst *inst = forth_code_get_elem(code, i);
-        if (inst->callback == op_cache_save || inst->callback == op_cache_tee) {
+        if (inst->callback == op_cache_save || inst->callback == op_cache_tee)
             base_slot++;
-            i += 2;
-        } else {
-            i += (inst->callback == op_number || inst->callback == op_cache_load ||
-                  inst->callback == op_jump_if || inst->callback == op_jump) ? 2 : 1;
-        }
+        i += inst_step(inst);
     }
 
     int slot_for_span[256];
@@ -1127,32 +1156,8 @@ static bool outline_common_subexprs(struct forth_ctx *ctx, bool row_pass)
     if (!n_slots)
         return false;
 
-    struct forth_code out;
-    forth_code_init(&out);
-    for (size_t k = 0; k < scan_start; k++)
-        *forth_code_append(&out) = *forth_code_get_elem(code, k);
-    for (size_t s = 0; s < n_slots; s++) {
-        struct cse_span sp = spans[rep_idx[s]];
-        for (size_t k = sp.start; k < sp.end; k++)
-            *forth_code_append(&out) = *forth_code_get_elem(code, k);
-        *forth_code_append(&out) = (union forth_inst){.callback = op_cache_save};
-        *forth_code_append(&out) = (union forth_inst){.pc = base_slot + s};
-    }
-    for (size_t pc = scan_start; pc < forth_code_len(code); ) {
-        int hit = -1;
-        for (size_t i = 0; i < n; i++)
-            if (slot_for_span[i] >= 0 && spans[i].start == pc) { hit = (int)i; break; }
-        if (hit >= 0) {
-            *forth_code_append(&out) = (union forth_inst){.callback = op_cache_load};
-            *forth_code_append(&out) = (union forth_inst){.pc = base_slot + (size_t)slot_for_span[hit]};
-            pc = spans[hit].end;
-        } else {
-            *forth_code_append(&out) = *forth_code_get_elem(code, pc++);
-        }
-    }
-    forth_code_reset(code);
-    *code = out;
-    return true;
+    return apply_cse_hoist(ctx, scan_start, base_slot, spans, n,
+                           rep_idx, n_slots, slot_for_span, 0);
 }
 
 static bool eliminate_dead_cache_stores(struct forth_ctx *ctx)
@@ -1171,35 +1176,32 @@ static bool eliminate_dead_cache_stores(struct forth_ctx *ctx)
             has_saves = true;
             i += 2;
         } else {
-            i += (inst->callback == op_number || inst->callback == op_jump_if ||
-                  inst->callback == op_jump) ? 2 : 1;
+            i += inst_step(inst);
         }
     }
     if (!has_saves)
         return false;
 
-    struct forth_code out;
-    forth_code_init(&out);
+    struct forth_code orig_code = *code;
+    forth_code_init(code);
     bool modified = false;
     size_t slice_start = ctx->pixel_entry_pc, i = ctx->pixel_entry_pc;
-    for (size_t k = 0; k < ctx->pixel_entry_pc; k++)
-        *forth_code_append(&out) = *forth_code_get_elem(code, k);
+    if (!emit_slice(ctx, &orig_code, 0, ctx->pixel_entry_pc))
+        return false;
 
     while (i < len) {
-        const union forth_inst *inst = forth_code_get_elem(code, i);
+        const union forth_inst *inst = forth_code_get_elem(&orig_code, i);
         if (inst->callback == op_jump_if || inst->callback == op_jump ||
             inst->callback == op_nop || inst->callback == op_halt)
             break;
         if (inst->callback == op_cache_tee) {
             size_t slot = inst[1].pc;
-            for (size_t k = slice_start; k < i; k++)
-                *forth_code_append(&out) = *forth_code_get_elem(code, k);
+            if (!emit_slice(ctx, &orig_code, slice_start, i))
+                return false;
             if (!used[slot]) {
                 modified = true;
-            } else {
-                *forth_code_append(&out) = inst[0];
-                *forth_code_append(&out) = inst[1];
-            }
+            } else if (!emit_slice(ctx, &orig_code, i, i + 2))
+                return false;
             i += 2;
             slice_start = i;
             continue;
@@ -1208,25 +1210,18 @@ static bool eliminate_dead_cache_stores(struct forth_ctx *ctx)
             size_t slot = inst[1].pc;
             if (!used[slot]) {
                 modified = true;
-            } else {
-                for (size_t k = slice_start; k < i + 2; k++)
-                    *forth_code_append(&out) = *forth_code_get_elem(code, k);
-            }
+            } else if (!emit_slice(ctx, &orig_code, slice_start, i + 2))
+                return false;
             i += 2;
             slice_start = i;
             continue;
         }
-        i += (inst->callback == op_number || inst->callback == op_cache_load) ? 2 : 1;
+        i += inst_step(inst);
     }
-    if (!modified) {
-        forth_code_reset(&out);
+    if (!emit_slice(ctx, &orig_code, slice_start, len))
         return false;
-    }
-    for (size_t k = slice_start; k < len; k++)
-        *forth_code_append(&out) = *forth_code_get_elem(code, k);
-    forth_code_reset(code);
-    *code = out;
-    return true;
+    forth_code_reset(&orig_code);
+    return modified;
 }
 
 static bool is_outlinable_inst(const union forth_inst *inst)
@@ -1261,9 +1256,7 @@ static bool outline_subroutines(struct forth_ctx *ctx)
         }
         const union forth_inst *inst = forth_code_get_elem(code, pc);
         ok_bound[n_bounds++] = is_outlinable_inst(inst);
-        pc += (inst->callback == op_number || inst->callback == op_cache_load ||
-               inst->callback == op_jump_if || inst->callback == op_jump ||
-               inst->callback == op_cache_save || inst->callback == op_call) ? 2 : 1;
+        pc += inst_step(inst);
     }
 
     size_t best_s = 0, best_e = 0, best_gain = 0;
@@ -1304,45 +1297,42 @@ static bool outline_subroutines(struct forth_ctx *ctx)
     if (!best_gain)
         return false;
     size_t slen = best_e - best_s;
-    struct forth_code out;
-    forth_code_init(&out);
+    struct forth_code orig_code = *code;
+    forth_code_init(code);
 
     /* Emit main body with op_call placeholders (pc patched once sub_start is known) */
     size_t call_sites[64], n_calls = 0;
-    for (size_t pc = 0; pc < ctx->pixel_entry_pc; pc++)
-        *forth_code_append(&out) = *forth_code_get_elem(code, pc);
+    if (!emit_slice(ctx, &orig_code, 0, ctx->pixel_entry_pc))
+        return false;
     for (size_t pc = ctx->pixel_entry_pc; pc < halt_pc; ) {
-        const union forth_inst *inst = forth_code_get_elem(code, pc);
-        size_t step = (inst->callback == op_number || inst->callback == op_cache_load ||
-                       inst->callback == op_jump_if || inst->callback == op_jump ||
-                       inst->callback == op_cache_save || inst->callback == op_call) ? 2 : 1;
+        const union forth_inst *inst = forth_code_get_elem(&orig_code, pc);
+        size_t step = inst_step(inst);
         if (pc + slen <= halt_pc && n_calls < 64 && is_outlinable_inst(inst) &&
-            !memcmp(forth_code_get_elem(code, best_s),
+            !memcmp(forth_code_get_elem(&orig_code, best_s),
                     inst, slen * sizeof(union forth_inst))) {
-            call_sites[n_calls++] = forth_code_len(&out);
-            *forth_code_append(&out) = (union forth_inst){.callback = op_call};
-            *forth_code_append(&out) = (union forth_inst){.pc = 0};
+            call_sites[n_calls++] = EMIT(.callback = op_call);
+            EMIT(.pc = 0);
             pc += slen;
         } else {
-            for (size_t s = 0; s < step; s++)
-                *forth_code_append(&out) = *forth_code_get_elem(code, pc++);
+            if (!emit_slice(ctx, &orig_code, pc, pc + step))
+                return false;
+            pc += step;
         }
     }
     /* Copy op_halt and any previously outlined subroutines */
-    for (size_t pc = halt_pc; pc < forth_code_len(code); pc++)
-        *forth_code_append(&out) = *forth_code_get_elem(code, pc);
+    if (!emit_slice(ctx, &orig_code, halt_pc, forth_code_len(&orig_code)))
+        return false;
 
     /* Append new subroutine + op_ret at the end, then patch relative call offsets */
-    size_t sub_start = forth_code_len(&out);
-    for (size_t pc = best_s; pc < best_e; pc++)
-        *forth_code_append(&out) = *forth_code_get_elem(code, pc);
-    *forth_code_append(&out) = (union forth_inst){.callback = op_ret};
+    size_t sub_start = forth_code_len(code);
+    if (!emit_slice(ctx, &orig_code, best_s, best_e))
+        return false;
+    EMIT(.callback = op_ret);
 
     for (size_t c = 0; c < n_calls; c++)
-        forth_code_get_elem(&out, call_sites[c] + 1)->pc = sub_start - call_sites[c];
+        forth_code_get_elem(code, call_sites[c] + 1)->pc = sub_start - call_sites[c];
 
-    forth_code_reset(code);
-    *code = out;
+    forth_code_reset(&orig_code);
     return true;
 }
 
@@ -1352,7 +1342,6 @@ static bool peephole(struct forth_ctx *ctx)
     struct forth_code orig_code = *code;
     union forth_inst *inst;
     bool modified = false;
-    union forth_inst *new_inst;
     size_t jump_stack[64];
     size_t *j = jump_stack;
     size_t call_orig_pc[64], call_new_pc[64], n_calls = 0;
@@ -1379,10 +1368,7 @@ static bool peephole(struct forth_ctx *ctx)
             if (prev[0].callback == op_cache_load && prev[1].pc == inst[1].pc) {
                 const struct forth_word *dup_w = hash_find(ctx->words, "dup");
                 assert(dup_w && is_word_builtin(dup_w));
-                new_inst = forth_code_append(code);
-                if (!new_inst)
-                    goto out;
-                *new_inst = (union forth_inst){.callback = dup_w->builtin->callback};
+                EMIT(.callback = dup_w->builtin->callback);
                 inst++;
                 modified = true;
                 continue;
@@ -1395,11 +1381,7 @@ static bool peephole(struct forth_ctx *ctx)
             ctx->pixel_entry_pc = forth_code_len(code) + 1;
         }
 
-        new_inst = forth_code_append(code);
-        if (!new_inst)
-            goto out;
-
-        *new_inst = *inst;
+        size_t emitted_pc = EMIT(.pc = inst->pc);
 
         bool has_imm = false;
         if (inst->callback == op_jump_if) {
@@ -1418,12 +1400,12 @@ static bool peephole(struct forth_ctx *ctx)
         } else if (inst->callback == op_call) {
             assert(n_calls < N_ELEMENTS(call_orig_pc));
             call_orig_pc[n_calls] = forth_code_get_elem_index(&orig_code, inst) + inst[1].pc;
-            call_new_pc[n_calls] = forth_code_len(code) - 1;
+            call_new_pc[n_calls] = emitted_pc;
             n_calls++;
             has_imm = true;
         } else if (inst->callback == op_halt) {
             orig_halt_pc = forth_code_get_elem_index(&orig_code, inst);
-            new_halt_pc = forth_code_len(code) - 1;
+            new_halt_pc = emitted_pc;
         } else if (inst->callback == op_number ||
                    inst->callback == op_cache_save ||
                    inst->callback == op_cache_load ||
@@ -1432,12 +1414,8 @@ static bool peephole(struct forth_ctx *ctx)
         }
 
         if (has_imm) {
-            new_inst = forth_code_append(code);
-            if (!new_inst)
-                goto out;
-
             inst++;
-            *new_inst = *inst;
+            EMIT(.pc = inst->pc);
         }
     }
 
@@ -1448,11 +1426,6 @@ static bool peephole(struct forth_ctx *ctx)
 
     forth_code_reset(&orig_code);
     return modified;
-
-out:
-    forth_code_reset(code);
-    lwan_log_error("Could not run peephole optimizer");
-    return false;
 }
 
 static const char *found_word(struct forth_ctx *ctx,
