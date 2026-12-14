@@ -922,13 +922,7 @@ struct cse_span {
 
 static uint64_t hash_inst_slice(const union forth_inst *inst, size_t count)
 {
-    uint64_t h = 14695981039346656037ULL;
-    const uint8_t *p = (const uint8_t *)inst;
-    for (size_t i = 0; i < count * sizeof(*inst); i++) {
-        h ^= p[i];
-        h *= 1099511628211ULL;
-    }
-    return h;
+    return fnv1a_64(inst, count * sizeof(*inst));
 }
 
 static inline bool spans_equal(const struct forth_code *code,
