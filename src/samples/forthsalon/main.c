@@ -87,7 +87,7 @@ LWAN_HANDLER_ROUTE(benchmark, "/benchmark")
         forth_run_frame(f, &vars);
 
         for (int y = 0; y < height; y++) {
-            vars.y = (double)y / height;
+            vars.y = (double)(height - 1 - y) / height;
             forth_run_row(f, &vars);
 
             for (int x = 0; x < width; x++) {
@@ -106,6 +106,13 @@ LWAN_HANDLER_ROUTE(benchmark, "/benchmark")
                        ms, ms / n_frames, (n_frames * width * height) / (ms * 1000.0));
 
     return HTTP_OK;
+}
+
+static inline uint8_t clamp_u8(double v)
+{
+    if (!(v > 0.0))
+        return 0;
+    return v >= 1.0 ? 255 : (uint8_t)round(v * 255.0);
 }
 
 LWAN_HANDLER_ROUTE(twister, "/")
@@ -141,32 +148,38 @@ LWAN_HANDLER_ROUTE(twister, "/")
         forth_run_frame(f, &vars);
 
         for (int y = 0; y < 256; y++) {
-            vars.y = y / 256.;
+            vars.y = (255 - y) / 256.;
             forth_run_row(f, &vars);
 
             for (int x = 0; x < 256; x++) {
                 uint8_t *pixel = &frame_buffer[4 * (y * 256 + x)];
+                size_t len;
 
                 vars.x = x / 256.;
 
                 if (!forth_run(f, &vars))
                     return HTTP_INTERNAL_ERROR;
 
-                switch (forth_d_stack_len(f, &vars)) {
-                case 3:
-                    pixel[3] = 0;
-                    pixel[2] = (uint8_t)(round(forth_d_stack_pop(&vars) * 255.));
-                    pixel[1] = (uint8_t)(round(forth_d_stack_pop(&vars) * 255.));
-                    pixel[0] = (uint8_t)(round(forth_d_stack_pop(&vars) * 255.));
-                    break;
-                case 4:
-                    pixel[3] = (uint8_t)(round(forth_d_stack_pop(&vars) * 255.));
-                    pixel[2] = (uint8_t)(round(forth_d_stack_pop(&vars) * 255.));
-                    pixel[1] = (uint8_t)(round(forth_d_stack_pop(&vars) * 255.));
-                    pixel[0] = (uint8_t)(round(forth_d_stack_pop(&vars) * 255.));
-                    break;
-                default:
+                len = forth_d_stack_len(f, &vars);
+                if (len < 1 || len > 4)
                     return HTTP_INTERNAL_ERROR;
+
+                pixel[0] = pixel[1] = pixel[2] = 0;
+                pixel[3] = 255;
+
+                switch (len) {
+                case 4:
+                    pixel[3] = clamp_u8(forth_d_stack_pop(&vars));
+                    /* fallthrough */
+                case 3:
+                    pixel[2] = clamp_u8(forth_d_stack_pop(&vars));
+                    /* fallthrough */
+                case 2:
+                    pixel[1] = clamp_u8(forth_d_stack_pop(&vars));
+                    /* fallthrough */
+                case 1:
+                    pixel[0] = clamp_u8(forth_d_stack_pop(&vars));
+                    break;
                 }
             }
         }
