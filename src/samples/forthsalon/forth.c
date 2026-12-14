@@ -620,14 +620,25 @@ static struct forth_word *new_user_word(struct forth_ctx *ctx, const char *name)
     return NULL;
 }
 
-#define EMIT(arg)                                                              \
+#define EMIT_GOTO(arg, oom_label)                                              \
     ({                                                                         \
         union forth_inst *emitted =                                            \
             forth_code_append(&ctx->defining_word->code);                      \
         if (UNLIKELY(!emitted))                                                \
-            return 0;                                                          \
+            goto oom_label;                                                    \
         *emitted = (union forth_inst){arg};                                    \
         forth_code_get_elem_index(&ctx->defining_word->code, emitted);         \
+    })
+
+#define EMIT(arg)                                                              \
+    ({                                                                         \
+        __label__ oom;                                                         \
+        size_t idx_ = EMIT_GOTO(arg, oom);                                     \
+        if (0) {                                                               \
+        oom:                                                                   \
+            return 0;                                                          \
+        }                                                                      \
+        idx_;                                                                  \
     })
 
 static inline size_t inst_step(const union forth_inst *inst)
@@ -640,6 +651,9 @@ static inline size_t inst_step(const union forth_inst *inst)
                : 1;
 }
 
+#undef EMIT
+#define EMIT(arg) EMIT_GOTO(arg, oom)
+
 static bool emit_slice(struct forth_ctx *ctx,
                        const struct forth_code *src,
                        size_t start,
@@ -648,6 +662,9 @@ static bool emit_slice(struct forth_ctx *ctx,
     for (size_t k = start; k < end; k++)
         EMIT(.pc = forth_code_get_elem(src, k)->pc);
     return true;
+
+oom:
+    return false;
 }
 
 #define PEEPHOLE_FUSION_RULES                                                  \
@@ -1077,11 +1094,11 @@ apply_cse_hoist(struct forth_ctx *ctx,
     forth_code_init(code);
 
     if (!emit_slice(ctx, &orig_code, 0, scan_start))
-        return false;
+        goto oom;
     for (size_t c = 0; c < n_chosen; c++) {
         if (!emit_slice(ctx, &orig_code, spans[chosen[c]].start,
                         spans[chosen[c]].end))
-            return false;
+            goto oom;
         EMIT(.callback = op_cache_save);
         EMIT(.pc = base_slot + c);
     }
@@ -1108,6 +1125,10 @@ apply_cse_hoist(struct forth_ctx *ctx,
     }
     forth_code_reset(&orig_code);
     return true;
+
+oom:
+    forth_code_reset(&orig_code);
+    return false;
 }
 
 static bool hoist_invariants(struct forth_ctx *ctx, bool row_pass)
@@ -1260,7 +1281,7 @@ static bool eliminate_dead_cache_stores(struct forth_ctx *ctx)
     bool modified = false;
     size_t slice_start = ctx->pixel_entry_pc, i = ctx->pixel_entry_pc;
     if (!emit_slice(ctx, &orig_code, 0, ctx->pixel_entry_pc))
-        return false;
+        goto oom;
 
     while (i < len) {
         const union forth_inst *inst = forth_code_get_elem(&orig_code, i);
@@ -1270,21 +1291,21 @@ static bool eliminate_dead_cache_stores(struct forth_ctx *ctx)
         if (inst->callback == op_cache_tee) {
             size_t slot = inst[1].pc;
             if (!emit_slice(ctx, &orig_code, slice_start, i))
-                return false;
-            if (!used[slot]) {
+                goto oom;
+            if (!used[slot])
                 modified = true;
-            } else if (!emit_slice(ctx, &orig_code, i, i + 2))
-                return false;
+            else if (!emit_slice(ctx, &orig_code, i, i + 2))
+                goto oom;
             i += 2;
             slice_start = i;
             continue;
         }
         if (inst->callback == op_cache_save) {
             size_t slot = inst[1].pc;
-            if (!used[slot]) {
+            if (!used[slot])
                 modified = true;
-            } else if (!emit_slice(ctx, &orig_code, slice_start, i + 2))
-                return false;
+            else if (!emit_slice(ctx, &orig_code, slice_start, i + 2))
+                goto oom;
             i += 2;
             slice_start = i;
             continue;
@@ -1292,9 +1313,13 @@ static bool eliminate_dead_cache_stores(struct forth_ctx *ctx)
         i += inst_step(inst);
     }
     if (!emit_slice(ctx, &orig_code, slice_start, len))
-        return false;
+        goto oom;
     forth_code_reset(&orig_code);
     return modified;
+
+oom:
+    forth_code_reset(&orig_code);
+    return false;
 }
 
 static bool is_outlinable_inst(const union forth_inst *inst)
@@ -1380,7 +1405,7 @@ static bool outline_subroutines(struct forth_ctx *ctx)
      * known) */
     size_t call_sites[64], n_calls = 0;
     if (!emit_slice(ctx, &orig_code, 0, ctx->pixel_entry_pc))
-        return false;
+        goto oom;
     for (size_t pc = ctx->pixel_entry_pc; pc < halt_pc;) {
         const union forth_inst *inst = forth_code_get_elem(&orig_code, pc);
         size_t step = inst_step(inst);
@@ -1392,19 +1417,19 @@ static bool outline_subroutines(struct forth_ctx *ctx)
             pc += slen;
         } else {
             if (!emit_slice(ctx, &orig_code, pc, pc + step))
-                return false;
+                goto oom;
             pc += step;
         }
     }
     /* Copy op_halt and any previously outlined subroutines */
     if (!emit_slice(ctx, &orig_code, halt_pc, forth_code_len(&orig_code)))
-        return false;
+        goto oom;
 
     /* Append new subroutine + op_ret at the end, then patch relative call
      * offsets */
     size_t sub_start = forth_code_len(code);
     if (!emit_slice(ctx, &orig_code, best_s, best_e))
-        return false;
+        goto oom;
     EMIT(.callback = op_ret);
 
     for (size_t c = 0; c < n_calls; c++)
@@ -1413,6 +1438,10 @@ static bool outline_subroutines(struct forth_ctx *ctx)
 
     forth_code_reset(&orig_code);
     return true;
+
+oom:
+    forth_code_reset(&orig_code);
+    return false;
 }
 
 static bool peephole(struct forth_ctx *ctx)
@@ -1509,7 +1538,23 @@ static bool peephole(struct forth_ctx *ctx)
 
     forth_code_reset(&orig_code);
     return modified;
+
+oom:
+    forth_code_reset(&orig_code);
+    return false;
 }
+
+#undef EMIT
+#define EMIT(arg)                                                              \
+    ({                                                                         \
+        __label__ oom;                                                         \
+        size_t idx_ = EMIT_GOTO(arg, oom);                                     \
+        if (0) {                                                               \
+        oom:                                                                   \
+            return 0;                                                          \
+        }                                                                      \
+        idx_;                                                                  \
+    })
 
 static const char *found_word(struct forth_ctx *ctx,
                               const char *code,
