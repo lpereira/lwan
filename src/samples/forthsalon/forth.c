@@ -522,9 +522,8 @@ static void dump_code(const struct forth_code *code)
 }
 #endif
 
-static inline void run_from_pc(struct forth_ctx *ctx,
-                               struct forth_vars *vars,
-                               size_t pc)
+static inline void
+run_from_pc(struct forth_ctx *ctx, struct forth_vars *vars, size_t pc)
 {
     union forth_inst *instr = forth_code_get_elem(&ctx->main->code, pc);
     vars->r_stack = ctx->r_stack;
@@ -1212,7 +1211,8 @@ static bool outline_common_subexprs(struct forth_ctx *ctx, bool row_pass)
                 continue;
             size_t matches = 0;
             for (size_t j = 0; j < n; j++) {
-                if (slot_for_span[j] == -1 && spans_equal(code, &spans[i], &spans[j])) {
+                if (slot_for_span[j] == -1 &&
+                    spans_equal(code, &spans[i], &spans[j])) {
                     bool overlap = false;
                     for (size_t k = 0; k < n && !overlap; k++)
                         if (slot_for_span[k] >= 0 &&
@@ -1233,7 +1233,8 @@ static bool outline_common_subexprs(struct forth_ctx *ctx, bool row_pass)
 
         rep_idx[n_slots] = best;
         for (size_t j = 0; j < n; j++) {
-            if (slot_for_span[j] == -1 && spans_equal(code, &spans[best], &spans[j])) {
+            if (slot_for_span[j] == -1 &&
+                spans_equal(code, &spans[best], &spans[j])) {
                 /* Exclude spans overlapping already-chosen occurrences */
                 bool overlap = false;
                 for (size_t k = 0; k < n && !overlap; k++)
@@ -1646,11 +1647,9 @@ static bool inline_calls_code(struct forth_ctx *ctx,
                 JS_PUSH(forth_code_len(code));
                 has_imm = true;
             } else if (inst->callback == op_jump) {
-                union forth_inst *if_inst =
-                    forth_code_get_elem(code, JS_POP());
-                if_inst->pc =
-                    (forth_code_len(code) + 1) -
-                    (forth_code_get_elem_index(code, if_inst) - 1);
+                union forth_inst *if_inst = forth_code_get_elem(code, JS_POP());
+                if_inst->pc = (forth_code_len(code) + 1) -
+                              (forth_code_get_elem_index(code, if_inst) - 1);
 
                 JS_PUSH(forth_code_len(code));
                 has_imm = true;
@@ -1658,8 +1657,7 @@ static bool inline_calls_code(struct forth_ctx *ctx,
                 union forth_inst *else_inst =
                     forth_code_get_elem(code, JS_POP());
                 else_inst->pc = forth_code_len(code) -
-                                forth_code_get_elem_index(code, else_inst) +
-                                1;
+                                forth_code_get_elem_index(code, else_inst) + 1;
             } else if (inst->callback == op_number) {
                 has_imm = true;
             }
