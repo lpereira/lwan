@@ -522,14 +522,20 @@ static void dump_code(const struct forth_code *code)
 }
 #endif
 
+static inline void run_from_pc(struct forth_ctx *ctx,
+                               struct forth_vars *vars,
+                               size_t pc)
+{
+    union forth_inst *instr = forth_code_get_elem(&ctx->main->code, pc);
+    vars->r_stack = ctx->r_stack;
+    vars->c_sp = vars->c_stack;
+    instr->callback(instr, ctx->d_stack, vars);
+}
+
 bool forth_run_frame(struct forth_ctx *ctx, struct forth_vars *vars)
 {
-    if (ctx->row_entry_pc > 0) {
-        union forth_inst *instr = forth_code_get_elem(&ctx->main->code, 0);
-        vars->r_stack = ctx->r_stack;
-        vars->c_sp = vars->c_stack;
-        instr->callback(instr, ctx->d_stack, vars);
-    }
+    if (ctx->row_entry_pc > 0)
+        run_from_pc(ctx, vars, 0);
     vars->frame_cached = true;
     vars->row_cached = false;
     return true;
@@ -540,11 +546,7 @@ bool forth_run_row(struct forth_ctx *ctx, struct forth_vars *vars)
     if (ctx->pixel_entry_pc > ctx->row_entry_pc) {
         if (!vars->frame_cached)
             forth_run_frame(ctx, vars);
-        union forth_inst *instr =
-            forth_code_get_elem(&ctx->main->code, ctx->row_entry_pc);
-        vars->r_stack = ctx->r_stack;
-        vars->c_sp = vars->c_stack;
-        instr->callback(instr, ctx->d_stack, vars);
+        run_from_pc(ctx, vars, ctx->row_entry_pc);
     }
     vars->row_cached = true;
     return true;
@@ -556,11 +558,7 @@ bool forth_run(struct forth_ctx *ctx, struct forth_vars *vars)
         forth_run_frame(ctx, vars);
     if (!vars->row_cached)
         forth_run_row(ctx, vars);
-    union forth_inst *instr =
-        forth_code_get_elem(&ctx->main->code, ctx->pixel_entry_pc);
-    vars->r_stack = ctx->r_stack;
-    vars->c_sp = vars->c_stack;
-    instr->callback(instr, ctx->d_stack, vars);
+    run_from_pc(ctx, vars, ctx->pixel_entry_pc);
     return true;
 }
 
@@ -917,6 +915,17 @@ static uint64_t hash_inst_slice(const union forth_inst *inst, size_t count)
     return h;
 }
 
+static inline bool spans_equal(const struct forth_code *code,
+                               const struct cse_span *a,
+                               const struct cse_span *b)
+{
+    size_t len = a->end - a->start;
+    return a->hash == b->hash && (b->end - b->start) == len &&
+           !memcmp(forth_code_get_elem(code, a->start),
+                   forth_code_get_elem(code, b->start),
+                   len * sizeof(union forth_inst));
+}
+
 static bool is_pure_source(const struct forth_builtin *b)
 {
     return streq(b->name, "x") || streq(b->name, "y") || streq(b->name, "t") ||
@@ -1132,14 +1141,8 @@ static bool hoist_invariants(struct forth_ctx *ctx, bool row_pass)
         }
         if (enclosed)
             continue;
-        size_t slen = spans[i].end - spans[i].start;
         for (size_t c = 0; c < n_chosen; c++) {
-            size_t prev = chosen[c];
-            if (spans[prev].hash == spans[i].hash &&
-                (spans[prev].end - spans[prev].start) == slen &&
-                !memcmp(forth_code_get_elem(code, spans[prev].start),
-                        forth_code_get_elem(code, spans[i].start),
-                        slen * sizeof(union forth_inst))) {
+            if (spans_equal(code, &spans[chosen[c]], &spans[i])) {
                 slot_of[i] = (int)c;
                 break;
             }
@@ -1188,11 +1191,7 @@ static bool outline_common_subexprs(struct forth_ctx *ctx, bool row_pass)
                 continue;
             size_t matches = 0;
             for (size_t j = 0; j < n; j++) {
-                if (slot_for_span[j] == -1 && spans[j].hash == spans[i].hash &&
-                    (spans[j].end - spans[j].start) == slen &&
-                    !memcmp(forth_code_get_elem(code, spans[i].start),
-                            forth_code_get_elem(code, spans[j].start),
-                            slen * sizeof(union forth_inst))) {
+                if (slot_for_span[j] == -1 && spans_equal(code, &spans[i], &spans[j])) {
                     bool overlap = false;
                     for (size_t k = 0; k < n && !overlap; k++)
                         if (slot_for_span[k] >= 0 &&
@@ -1213,11 +1212,7 @@ static bool outline_common_subexprs(struct forth_ctx *ctx, bool row_pass)
 
         rep_idx[n_slots] = best;
         for (size_t j = 0; j < n; j++) {
-            if (slot_for_span[j] == -1 && spans[j].hash == spans[best].hash &&
-                (spans[j].end - spans[j].start) == best_len &&
-                !memcmp(forth_code_get_elem(code, spans[best].start),
-                        forth_code_get_elem(code, spans[j].start),
-                        best_len * sizeof(union forth_inst))) {
+            if (slot_for_span[j] == -1 && spans_equal(code, &spans[best], &spans[j])) {
                 /* Exclude spans overlapping already-chosen occurrences */
                 bool overlap = false;
                 for (size_t k = 0; k < n && !overlap; k++)
@@ -1579,8 +1574,8 @@ static const char *found_word(struct forth_ctx *ctx,
     return code;
 }
 
-static bool inline_calls_code(const struct forth_code *orig_code,
-                              struct forth_code *new_code,
+static bool inline_calls_code(struct forth_ctx *ctx,
+                              const struct forth_code *orig_code,
                               int nested)
 {
     const union forth_inst *inst;
@@ -1595,45 +1590,38 @@ static bool inline_calls_code(const struct forth_code *orig_code,
     LWAN_ARRAY_FOREACH (orig_code, inst) {
         if (inst->callback == op_eval_code) {
             inst++;
-            if (!inline_calls_code(inst->code, new_code, nested - 1))
+            if (!inline_calls_code(ctx, inst->code, nested - 1))
                 return false;
         } else {
-            union forth_inst *new_inst = forth_code_append(new_code);
-            if (!new_inst)
-                return false;
-
-            *new_inst = *inst;
+            struct forth_code *code = &ctx->defining_word->code;
+            EMIT(.pc = inst->pc);
 
             bool has_imm = false;
             if (inst->callback == op_jump_if) {
-                JS_PUSH(forth_code_len(new_code));
+                JS_PUSH(forth_code_len(code));
                 has_imm = true;
             } else if (inst->callback == op_jump) {
                 union forth_inst *if_inst =
-                    forth_code_get_elem(new_code, JS_POP());
+                    forth_code_get_elem(code, JS_POP());
                 if_inst->pc =
-                    (forth_code_len(new_code) + 1) -
-                    (forth_code_get_elem_index(new_code, if_inst) - 1);
+                    (forth_code_len(code) + 1) -
+                    (forth_code_get_elem_index(code, if_inst) - 1);
 
-                JS_PUSH(forth_code_len(new_code));
+                JS_PUSH(forth_code_len(code));
                 has_imm = true;
             } else if (inst->callback == op_nop) {
                 union forth_inst *else_inst =
-                    forth_code_get_elem(new_code, JS_POP());
-                else_inst->pc = forth_code_len(new_code) -
-                                forth_code_get_elem_index(new_code, else_inst) +
+                    forth_code_get_elem(code, JS_POP());
+                else_inst->pc = forth_code_len(code) -
+                                forth_code_get_elem_index(code, else_inst) +
                                 1;
             } else if (inst->callback == op_number) {
                 has_imm = true;
             }
 
             if (has_imm) {
-                new_inst = forth_code_append(new_code);
-                if (!new_inst)
-                    return false;
-
                 inst++;
-                *new_inst = *inst;
+                EMIT(.pc = inst->pc);
             }
         }
     }
@@ -1643,18 +1631,11 @@ static bool inline_calls_code(const struct forth_code *orig_code,
 
 static bool inline_calls(struct forth_ctx *ctx)
 {
-    struct forth_code new_main;
-
-    forth_code_init(&new_main);
-    if (!inline_calls_code(&ctx->main->code, &new_main, 100)) {
-        forth_code_reset(&new_main);
-        return false;
-    }
-
-    forth_code_reset(&ctx->main->code);
-    ctx->main->code = new_main;
-
-    return true;
+    struct forth_code orig_code = ctx->main->code;
+    forth_code_init(&ctx->main->code);
+    bool ok = inline_calls_code(ctx, &orig_code, 100);
+    forth_code_reset(&orig_code);
+    return ok;
 }
 
 bool forth_parse_string(struct forth_ctx *ctx, const char *code)
