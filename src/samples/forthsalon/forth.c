@@ -1072,6 +1072,24 @@ static size_t collect_pure_spans(const struct forth_code *code,
     return n_out;
 }
 
+static void update_entry_pcs(struct forth_ctx *ctx)
+{
+    const struct forth_code *code = &ctx->main->code;
+    size_t len = forth_code_len(code);
+
+    ctx->row_entry_pc = 0;
+    ctx->pixel_entry_pc = 0;
+
+    for (size_t pc = 0; pc < len;) {
+        const union forth_inst *inst = forth_code_get_elem(code, pc);
+        if (inst->callback == op_frame_halt)
+            ctx->row_entry_pc = ctx->pixel_entry_pc = pc + 1;
+        else if (inst->callback == op_row_halt)
+            ctx->pixel_entry_pc = pc + 1;
+        pc += inst_step(inst);
+    }
+}
+
 static bool
 apply_cse_hoist(struct forth_ctx *ctx,
                 size_t scan_start,
@@ -1098,9 +1116,6 @@ apply_cse_hoist(struct forth_ctx *ctx,
     }
     if (halt_mode) {
         EMIT(.callback = (halt_mode == 2) ? op_row_halt : op_frame_halt);
-        ctx->pixel_entry_pc = forth_code_len(code);
-        if (halt_mode == 1)
-            ctx->row_entry_pc = ctx->pixel_entry_pc;
     }
     for (size_t pc = scan_start; pc < forth_code_len(&orig_code);) {
         int hit = -1;
@@ -1118,6 +1133,7 @@ apply_cse_hoist(struct forth_ctx *ctx,
         }
     }
     forth_code_reset(&orig_code);
+    update_entry_pcs(ctx);
     return true;
 
 oom:
@@ -1519,12 +1535,6 @@ static bool peephole(struct forth_ctx *ctx)
                 modified = true;
                 continue;
             }
-        } else if (inst->callback == op_frame_halt) {
-            if (ctx->pixel_entry_pc == ctx->row_entry_pc)
-                ctx->pixel_entry_pc = forth_code_len(code) + 1;
-            ctx->row_entry_pc = forth_code_len(code) + 1;
-        } else if (inst->callback == op_row_halt) {
-            ctx->pixel_entry_pc = forth_code_len(code) + 1;
         }
 
         size_t emitted_pc = EMIT(.pc = inst->pc);
@@ -1723,6 +1733,8 @@ bool forth_parse_string(struct forth_ctx *ctx, const char *code)
     assert(ctx);
 
     ctx->j = ctx->j_stack;
+    ctx->row_entry_pc = 0;
+    ctx->pixel_entry_pc = 0;
 
     while (*code) {
         while (isspace(*code))
