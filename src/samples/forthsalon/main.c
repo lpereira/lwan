@@ -182,7 +182,7 @@ static enum lwan_http_status demo
     GifBegin(writer, response->buffer, 256, 256, 2, 8, true);
 
     struct forth_vars vars = {
-        .dt = 0,
+        .dt = 0.016,
     };
 
     for (int frame = 0; frame < 1000; frame++) {
@@ -229,7 +229,7 @@ static enum lwan_http_status demo
         GifWriteFrame(writer, frame_buffer, 256, 256, 2, 8, true);
         lwan_response_send_chunk(request);
         lwan_request_sleep(request, 16);
-        current_time += .016;
+        current_time += vars.dt;
     }
 
     return HTTP_OK;
