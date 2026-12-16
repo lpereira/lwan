@@ -1151,11 +1151,9 @@ a lawyer that understands free software licensing
 
 ### AI and LLM use
 
-The Lwan project will not accept any work partially or completely generated
-by AI tools; this includes, but does not limit to code, documentation,
-commit messages, bug reports, and issues.
-
-Don't insist.
+AI-assisted contributions are *not* accepted in Lwan, as they impose
+a large review burden on the maintainer.  Instead of opening AI-generated
+PRs, please submit concise bug reports with a reliable reproducer.
 
 Portability
 -----------
