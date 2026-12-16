@@ -274,7 +274,7 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
         }
         if (inst->callback == op_cache_load) {
             items_in_d_stack++;
-            inst++;
+            inst++; /* skip cache slot immediate */
             continue;
         }
         if (inst->callback == op_cache_save) {
@@ -283,7 +283,7 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
                 return false;
             }
             items_in_d_stack--;
-            inst++;
+            inst++; /* skip cache slot immediate */
             continue;
         }
         if (inst->callback == op_cache_tee) {
@@ -291,7 +291,7 @@ static bool check_stack_effects(const struct forth_ctx *ctx,
                 lwan_log_error("cache_tee requires 1 item in D stack");
                 return false;
             }
-            inst++;
+            inst++; /* skip cache slot immediate */
             continue;
         }
         if (inst->callback == op_jump_if) {
@@ -742,6 +742,7 @@ oom:
               replace_op(ctx, &last[-1], "sqrt", 1))                           \
     FUSE_RULE(2, streq(b->name, " mult2") && last[-1].callback == op_number,   \
               ({ last[0].number *= 2.0; }))                                    \
+    /* Immediate-based fusion (3-slot lookback) */                             \
     FUSE_RULE(3,                                                               \
               streq(b->name, "-") && is_imm(last, 1.0) &&                      \
                   is_op(ctx, &last[-2], " mult2"),                             \
@@ -754,6 +755,7 @@ oom:
               streq(b->name, "max") && last[-1].callback == op_number &&       \
                   is_op(ctx, &last[-2], "min"),                                \
               replace_op(ctx, &last[-2], " clamp", 0))                         \
+    /* Immediate-based fusion (4-slot lookback) */                             \
     FUSE_RULE(4,                                                               \
               streq(b->name, " div2") && is_op(ctx, &last[0], "+") &&          \
                   is_imm(&last[-1], 1.0),                                      \
@@ -763,6 +765,7 @@ oom:
                   is_op(ctx, &last[-1], " pow2") &&                            \
                   is_op(ctx, &last[-3], " pow2"),                              \
               replace_op(ctx, &last[-3], " hypot", 3))                         \
+    /* Immediate-based fusion (5-slot lookback) */                             \
     FUSE_RULE(5,                                                               \
               streq(b->name, "sqrt") && is_op(ctx, &last[0], "+") &&           \
                   is_op(ctx, &last[-1], " pow2") &&                            \
@@ -785,7 +788,7 @@ oom:
     FOLD1_RULE("not", x != 0.0 ? 0.0 : 1.0)
 
 #define PEEPHOLE_FOLD_RULES                                                    \
-    FOLD_RULE("*", x *y)                                                       \
+    FOLD_RULE("*", x * y)                                                      \
     FOLD_RULE("+", x + y)                                                      \
     FOLD_RULE("-", x - y)                                                      \
     FOLD_RULE("/", y == 0.0 ? 0.0 : x / y)                                     \
@@ -939,12 +942,14 @@ static inline bool spans_equal(const struct forth_code *code,
 
 static bool is_pure_source(const struct forth_builtin *b)
 {
+    /* FIXME: Make "return b->flags & BUILTIN_PURE;" a thing */
     return streq(b->name, "x") || streq(b->name, "y") || streq(b->name, "t") ||
-           streq(b->name, "dt");
+           streq(b->name, "dt") || streq(b->name, "mx") || streq(b->name, "my");
 }
 
 static bool is_expensive_math(const struct forth_builtin *b)
 {
+    /* FIXME: Make "return b->flags & BUILTIN_EXPENSIVE_MATH;" a thing */
     return streq(b->name, "sin") || streq(b->name, "cos") ||
            streq(b->name, "tan") || streq(b->name, "log") ||
            streq(b->name, "exp") || streq(b->name, "sqrt") ||
