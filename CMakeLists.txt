@@ -308,6 +308,10 @@ endif ()
 # can be used
 #
 if (APPLE)
+	# Mach-O systems don't have ".rodata" so bin2hex fails there.
+	# https://github.com/lpereira/lwan/pull/386#issuecomment-7648638390
+	add_definitions(-DNO_INCBIN)
+
 	enable_c_flag_if_avail(-Wl,-bind_at_load CMAKE_EXE_LINKER_FLAGS
 		LWAN_HAVE_IMMEDIATE_BINDING)
 else ()
