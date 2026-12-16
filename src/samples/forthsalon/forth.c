@@ -838,6 +838,8 @@ static inline bool is_op(const struct forth_ctx *ctx,
                          const union forth_inst *inst,
                          const char *name)
 {
+    if (!inst->callback)
+        return false;
     const struct forth_word *w = hash_find(ctx->words, name);
     assert(w && is_word_builtin(w));
     return inst->callback == w->builtin->callback;
@@ -858,13 +860,14 @@ static inline bool is_imm(const union forth_inst *last, double val)
 
 static bool try_peephole_rules(struct forth_ctx *ctx,
                                struct forth_code *code,
+                               const bool *is_inst_start,
                                const struct forth_builtin *b)
 {
     size_t len = forth_code_len(code);
     if (!len)
         return false;
 
-    if (len >= 2) {
+    if (len >= 2 && is_inst_start[len - 2]) {
         union forth_inst *prev = forth_code_get_elem(code, len - 2);
         if (prev[0].callback == op_number) {
             double x = prev[1].number;
@@ -880,7 +883,7 @@ static bool try_peephole_rules(struct forth_ctx *ctx,
 
     union forth_inst *last = forth_code_get_elem(code, len - 1);
 
-    if (len >= 4 && last[-1].callback == op_number &&
+    if (len >= 4 && is_inst_start[len - 4] && last[-1].callback == op_number &&
         last[-3].callback == op_number) {
         double x = last[-2].number;
         double y = last[0].number;
@@ -896,7 +899,7 @@ static bool try_peephole_rules(struct forth_ctx *ctx,
     }
 
 #define DROP_RULE(min_len_, cond_, shrink_by_)                                 \
-    if (len >= (min_len_) && (cond_)) {                                        \
+    if (len >= (min_len_) && is_inst_start[len - (min_len_)] && (cond_)) {     \
         code->base.elements -= (shrink_by_);                                   \
         return true;                                                           \
     }
@@ -904,7 +907,7 @@ static bool try_peephole_rules(struct forth_ctx *ctx,
 #undef DROP_RULE
 
 #define FUSE_RULE(min_len_, cond_, action_)                                    \
-    if (len >= (min_len_) && (cond_)) {                                        \
+    if (len >= (min_len_) && is_inst_start[len - (min_len_)] && (cond_)) {     \
         action_;                                                               \
         return true;                                                           \
     }
@@ -1597,8 +1600,13 @@ static bool peephole(struct forth_ctx *ctx)
     size_t call_orig_pc[64], call_new_pc[64], n_calls = 0;
     size_t orig_len = forth_code_len(&orig_code);
     size_t *pc_map = calloc(orig_len, sizeof(*pc_map));
-    if (UNLIKELY(!pc_map))
+    bool *is_inst_start = calloc(orig_len, sizeof(*is_inst_start));
+
+    if (UNLIKELY(!pc_map || !is_inst_start)) {
+        free(pc_map);
+        free(is_inst_start);
         return false;
+    }
 
     forth_code_init(code);
 
@@ -1607,7 +1615,7 @@ static bool peephole(struct forth_ctx *ctx)
         const struct forth_builtin *b =
             find_builtin_by_callback(inst->callback);
         if (b) {
-            if (try_peephole_rules(ctx, code, b)) {
+            if (try_peephole_rules(ctx, code, is_inst_start, b)) {
                 modified = true;
                 continue;
             }
@@ -1626,7 +1634,8 @@ static bool peephole(struct forth_ctx *ctx)
             if (prev[0].callback == op_cache_load && prev[1].pc == inst[1].pc) {
                 const struct forth_word *dup_w = hash_find(ctx->words, "dup");
                 assert(dup_w && is_word_builtin(dup_w));
-                EMIT(.callback = dup_w->builtin->callback);
+                size_t dup_pc = EMIT(.callback = dup_w->builtin->callback);
+                is_inst_start[dup_pc] = true;
                 inst++;
                 modified = true;
                 continue;
@@ -1634,6 +1643,7 @@ static bool peephole(struct forth_ctx *ctx)
         }
 
         size_t emitted_pc = EMIT(.pc = inst->pc);
+        is_inst_start[emitted_pc] = true;
         pc_map[forth_code_get_elem_index(&orig_code, inst)] = emitted_pc;
 
         bool has_imm = false;
@@ -1669,7 +1679,8 @@ static bool peephole(struct forth_ctx *ctx)
 
         if (has_imm) {
             inst++;
-            EMIT(.pc = inst->pc);
+            size_t imm_pc = EMIT(.pc = inst->pc);
+            is_inst_start[imm_pc] = false;
         }
     }
 
@@ -1680,6 +1691,7 @@ static bool peephole(struct forth_ctx *ctx)
             new_target - call_new_pc[c];
     }
 
+    free(is_inst_start);
     free(pc_map);
     forth_code_reset(&orig_code);
 
@@ -1691,6 +1703,7 @@ static bool peephole(struct forth_ctx *ctx)
 oom:
     forth_code_reset(code);
     *code = orig_code;
+    free(is_inst_start);
     free(pc_map);
     return false;
 }
