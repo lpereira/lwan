@@ -1682,6 +1682,10 @@ static bool peephole(struct forth_ctx *ctx)
 
     free(pc_map);
     forth_code_reset(&orig_code);
+
+    if (ctx->defining_word == ctx->main)
+        update_entry_pcs(ctx);
+
     return modified;
 
 oom:
