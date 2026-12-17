@@ -35,7 +35,11 @@
 #include <immintrin.h>
 #endif
 
+#if defined(__AVX2__)
+#define INITIAL_CAP 32
+#else
 #define INITIAL_CAP 16
+#endif
 
 struct bucket {
     const void *key;
