@@ -23,8 +23,11 @@ ROOT_SRC_DIR = os.path.realpath(os.path.join(os.path.dirname(__file__), '..', '.
 BUILD_DIR = os.path.join(ROOT_SRC_DIR, 'build')
 for arg in sys.argv[1:]:
   if not arg.startswith('-') and os.path.exists(arg):
-    BUILD_DIR = arg
+    BUILD_DIR = os.path.abspath(arg)
     sys.argv.remove(arg)
+
+if not os.path.exists(BUILD_DIR):
+  raise Exception(f"Could not find build directory ({BUILD_DIR})")
 
 if os.getenv('REQUESTS_DEBUG'):
   logging.basicConfig()
@@ -65,8 +68,9 @@ class LwanTest(unittest.TestCase):
     for file_to_copy in self.files_to_copy[harness]:
       file_to_copy = os.path.join(ROOT_SRC_DIR, file_to_copy)
       base = os.path.basename(file_to_copy)
-      shutil.copyfile(file_to_copy, base)
-      self.files_to_remove.append(base)
+      dest = os.path.join(BUILD_DIR, base)
+      shutil.copyfile(file_to_copy, dest)
+      self.files_to_remove.append(dest)
 
     htpasswd_path = os.path.join(BUILD_DIR, 'htpasswd')
     open(htpasswd_path, 'w').close()
@@ -1141,4 +1145,5 @@ TestFuzzRegression = type('TestFuzzRegression', (TestFuzzRegressionBase,), {
 })
 
 if __name__ == '__main__':
+  os.chdir(BUILD_DIR)
   unittest.main()
