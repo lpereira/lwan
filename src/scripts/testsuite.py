@@ -65,8 +65,9 @@ class LwanTest(unittest.TestCase):
     for file_to_copy in self.files_to_copy[harness]:
       file_to_copy = os.path.join(ROOT_SRC_DIR, file_to_copy)
       base = os.path.basename(file_to_copy)
-      shutil.copyfile(file_to_copy, base)
-      self.files_to_remove.append(base)
+      dest = os.path.join(BUILD_DIR, base)
+      shutil.copyfile(file_to_copy, dest)
+      self.files_to_remove.append(dest)
 
     htpasswd_path = os.path.join(BUILD_DIR, 'htpasswd')
     open(htpasswd_path, 'w').close()
