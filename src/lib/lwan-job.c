@@ -78,6 +78,8 @@ static struct job psi_job[PSI_MAX] = {
     },
 };
 
+#define PSI_REARM_TIMEOUT 2000
+
 static pthread_t self;
 static pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -125,7 +127,7 @@ void lwan_job_thread_main_loop(void)
                     enum psi_kind kind = lwan_psi_handle_event(ev->data.ptr);
                     if (kind != PSI_MAX) {
                         timeouts_add(timeouts, &psi_job[kind].timeout,
-                                     (timeout_t)psi_job[kind].timeout_value);
+                                     PSI_REARM_TIMEOUT);
                     }
                 }
             }
