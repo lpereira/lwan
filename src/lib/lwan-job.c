@@ -87,7 +87,10 @@ void lwan_job_thread_main_loop(void)
 
                 struct job *job = container_of(t, struct job, timeout);
 
-                if (job->cb(job->data)) {
+                if (!job->cb) {
+                    /* Job has been deleted, so don't rearm the timeout. */
+                    continue;
+                } else if (job->cb(job->data)) {
                     job->timeout_value = 1000;
                 } else if (job->timeout_value < 15000) {
                     job->timeout_value += 1000;
@@ -198,11 +201,6 @@ void lwan_job_add(bool (*cb)(void *data), void *data)
     }
 }
 
-static bool job_disabled(void *user_data __attribute__((unused)))
-{
-    return false;
-}
-
 void lwan_job_del(bool (*cb)(void *data), void *data)
 {
     assert(cb);
@@ -214,7 +212,7 @@ void lwan_job_del(bool (*cb)(void *data), void *data)
             struct job *job = *iter;
 
             if (job->cb == cb && job->data == data) {
-                job->cb = job_disabled;
+                job->cb = NULL;
                 job->data = NULL;
                 break;
             }
