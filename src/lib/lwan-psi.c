@@ -1,0 +1,153 @@
+/*
+ * lwan - web server
+ * Copyright (c) 2026 L. A. F. Pereira <l@tia.mat.br>
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301,
+ * USA.
+ */
+
+#include <fcntl.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/epoll.h>
+#include <unistd.h>
+
+#include "timeout.h"
+#include "lwan-private.h"
+#include "lwan-psi.h"
+
+#ifdef __linux__
+static struct psi {
+    const char *trigger;
+    const char *path;
+    struct timeout timeout;
+    int fd;
+} psi[] = {
+    [PSI_MEM] = {.trigger = "some 100000 2000000", /* 100ms/2s */
+                 .path = "/proc/pressure/memory",
+                 .fd = -1},
+    [PSI_IO] = {.trigger = "some 200000 2000000", /* 200ms/2s */
+                .path = "/proc/pressure/io",
+                .fd = -1},
+    [PSI_CPU] = {.trigger = "some 300000 2000000", /* 300ms/2s */
+                 .path = "/proc/pressure/cpu",
+                 .fd = -1},
+};
+
+__attribute__((aligned(64))) static _Atomic uint32_t under_pressure;
+#endif
+
+bool lwan_psi_init(int epoll_fd)
+{
+#ifdef __linux__
+    if (epoll_fd < 0)
+        return false;
+
+    for (int i = 0; i < PSI_MAX; i++) {
+        struct psi *p = &psi[i];
+
+        if (p->fd >= 0)
+            continue;
+
+        /* FIXME: support cgroups */
+        p->fd = open(p->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+        if (p->fd < 0) {
+            lwan_log_warning("Could not open %s: is PSI support enabled?",
+                             p->path);
+            goto cleanup;
+        }
+
+        /* +1 for the NUL terminator (PSI requires it!) */
+        if (write(p->fd, p->trigger, strlen(p->trigger) + 1) < 0) {
+            lwan_log_perror("Could not register trigger for PSI %s", p->path);
+            goto cleanup;
+        }
+
+        struct epoll_event ev = {.events = EPOLLPRI, .data.ptr = p};
+        if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, p->fd, &ev) < 0) {
+            lwan_log_perror("Could not register PSI %s in epoll", p->path);
+            goto cleanup;
+        }
+    }
+
+    lwan_log_debug("PSI watchers registered");
+    return true;
+
+cleanup:
+    for (int i = 0; i < PSI_MAX; i++) {
+        struct psi *p = &psi[i];
+        if (p->fd >= 0) {
+            close(p->fd);
+            p->fd = -1;
+        }
+    }
+
+    return false;
+#else
+    return true;
+#endif
+}
+
+void lwan_psi_shutdown(int epoll_fd)
+{
+#ifdef __linux__
+    for (int i = 0; i < PSI_MAX; i++) {
+        if (psi[i].fd >= 0) {
+            close(psi[i].fd);
+            psi[i].fd = -1;
+        }
+    }
+#endif
+}
+
+enum psi_kind lwan_psi_handle_event(void *event)
+{
+#ifdef __linux__
+    struct psi *p = event;
+    if (p >= &psi[0] && p <= &psi[PSI_MAX]) {
+        int index = (int)(p - &psi[0]);
+        atomic_fetch_or_explicit(&under_pressure, 1 << index,
+                                 memory_order_relaxed);
+        lwan_log_debug("PSI trigger %s tripped", psi[index].path);
+        return (enum psi_kind)index;
+    }
+#endif
+    return PSI_MAX;
+}
+
+void lwan_psi_reset_pressure(enum psi_kind kind)
+{
+    atomic_fetch_and_explicit(&under_pressure, ~(1 << kind),
+                              memory_order_relaxed);
+}
+
+bool lwan_psi_is_under_pressure(uint32_t mask)
+{
+#ifdef __linux__
+    return (ATOMIC_READ(under_pressure) & mask) == mask;
+#else
+    return false;
+#endif
+}
+
+bool lwan_psi_is_under_pressure_any(uint32_t mask)
+{
+#ifdef __linux__
+    return ATOMIC_READ(under_pressure) & mask;
+#else
+    return false;
+#endif
+}

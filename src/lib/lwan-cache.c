@@ -28,6 +28,7 @@
 #include "lwan-private.h"
 
 #include "lwan-cache.h"
+#include "lwan-psi.h"
 #include "hash.h"
 
 #define GET_AND_REF_TRIES 5
@@ -311,7 +312,11 @@ struct cache_entry *cache_get_and_ref_entry_with_ctx(struct cache *cache,
         if (UNLIKELY(clock_gettime(monotonic_clock_id, &now) < 0))
             lwan_log_critical("clock_gettime");
 
-        entry->time_to_expire = now.tv_sec + cache->settings.time_to_live;
+        if (lwan_psi_is_under_pressure(1 << PSI_MEM)) {
+            entry->time_to_expire = now.tv_sec + cache->settings.time_to_live / 4;
+        } else {
+            entry->time_to_expire = now.tv_sec + cache->settings.time_to_live;
+        }
 
         if (LIKELY(!pthread_rwlock_wrlock(&cache->queue.lock))) {
             list_add_tail(&cache->queue.list, &entry->entries);
@@ -420,8 +425,21 @@ static bool cache_pruner_job(void *data)
     list_for_each_safe(&queue, node, next, entries) {
         char *key = node->key;
 
-        if (now.tv_sec < node->time_to_expire && LIKELY(!shutting_down))
+        if (UNLIKELY(shutting_down))
             break;
+
+        if (UNLIKELY(lwan_psi_is_under_pressure(1 << PSI_MEM))) {
+            const time_t ttl = cache->settings.time_to_live / 4;
+            if (node->time_to_expire - now.tv_sec < ttl) {
+                continue;
+            }
+            /* We're under memory pressure, so try to reap items
+             * regardless of how much time they had left.  Avoid
+             * reapting items that had less than 1/4 of the configured
+             * TTL to avoid thrasing.  */
+        } else if (now.tv_sec < node->time_to_expire) {
+            break;
+        }
 
         list_del(&node->entries);
 

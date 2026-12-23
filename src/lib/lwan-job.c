@@ -33,7 +33,12 @@
 #include "lwan-arena.h"
 #include "lwan-private.h"
 #include "lwan-log.h"
+#include "lwan-psi.h"
 #include "timeout.h"
+
+#ifdef LWAN_HAVE_MALLOC_TRIM
+#include <malloc.h>
+#endif
 
 struct job {
     bool (*cb)(void *data);
@@ -41,6 +46,36 @@ struct job {
 
     struct timeout timeout;
     int timeout_value;
+};
+
+static bool reset_pressure(void *data)
+{
+    enum psi_kind kind = (enum psi_kind)(uintptr_t)data;
+
+    lwan_psi_reset_pressure(kind);
+#ifdef LWAN_HAVE_MALLOC_TRIM
+    if (kind == PSI_MEM) {
+        lwan_log_debug("Under memory pressure; trying to reclaim memory");
+        malloc_trim(0);
+    }
+#endif
+
+    return true;
+}
+
+static struct job psi_job[PSI_MAX] = {
+    [PSI_MEM] = {
+        .cb = reset_pressure,
+        .data = (void *)PSI_MEM,
+    },
+    [PSI_IO] = {
+        .cb = reset_pressure,
+        .data = (void *)PSI_IO,
+    },
+    [PSI_CPU] = {
+        .cb = reset_pressure,
+        .data = (void *)PSI_CPU,
+    },
 };
 
 static pthread_t self;
@@ -53,6 +88,11 @@ static struct arena job_arena;
 
 DEFINE_ARRAY_TYPE(jobs_array, struct job *)
 struct jobs_array jobs_array;
+
+static bool should_rearm(const struct job *j)
+{
+    return j->cb && (j->cb != reset_pressure);
+}
 
 void lwan_job_thread_main_loop(void)
 {
@@ -79,6 +119,17 @@ void lwan_job_thread_main_loop(void)
                 __builtin_unreachable();
             }
 
+            for (int i = 0; i < n_events; i++) {
+                struct epoll_event *ev = &epoll_events[i];
+                if (ev->data.ptr) {
+                    enum psi_kind kind = lwan_psi_handle_event(ev->data.ptr);
+                    if (kind != PSI_MAX) {
+                        timeouts_add(timeouts, &psi_job[kind].timeout,
+                                     (timeout_t)psi_job[kind].timeout_value);
+                    }
+                }
+            }
+
             while (true) {
                 struct timeout *t = timeouts_get(timeouts);
 
@@ -87,10 +138,7 @@ void lwan_job_thread_main_loop(void)
 
                 struct job *job = container_of(t, struct job, timeout);
 
-                if (!job->cb) {
-                    /* Job has been deleted, so don't rearm the timeout. */
-                    continue;
-                } else if (job->cb(job->data)) {
+                if (job->cb && job->cb(job->data)) {
                     job->timeout_value = 1000;
                 } else if (job->timeout_value < 15000) {
                     job->timeout_value += 1000;
@@ -98,7 +146,9 @@ void lwan_job_thread_main_loop(void)
                     assert(job->timeout_value == 15000);
                 }
 
-                timeouts_add(timeouts, &job->timeout, (timeout_t)job->timeout_value);
+                if (should_rearm(job)) {
+                    timeouts_add(timeouts, &job->timeout, (timeout_t)job->timeout_value);
+                }
             }
 
             pthread_mutex_unlock(&queue_mutex);
@@ -139,6 +189,8 @@ void lwan_job_thread_init(void)
         __builtin_unreachable();
     }
 
+    /* FIXME: what to do when PSI fails to initialize? */
+    lwan_psi_init(epoll_fd);
 }
 
 void lwan_job_thread_shutdown(void)
@@ -151,8 +203,10 @@ void lwan_job_thread_shutdown(void)
         int r;
 
         arena_reset(&job_arena);
+        jobs_array_reset(&jobs_array);
 
         /* FIXME: need to signal epoll? */
+        lwan_psi_shutdown(epoll_fd);
         close(epoll_fd);
         epoll_fd = -1;
 

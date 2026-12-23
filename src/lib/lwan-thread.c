@@ -49,6 +49,7 @@
 
 #include "list.h"
 #include "lwan-private.h"
+#include "lwan-psi.h"
 #include "lwan-tq.h"
 
 static void lwan_strbuf_free_defer(void *data)
@@ -477,6 +478,12 @@ __attribute__((noreturn)) static int process_request_coro(struct coro *coro,
 #else
     assert(!(conn->flags & CONN_TLS));
 #endif
+
+    if (UNLIKELY(lwan_psi_is_under_pressure_any(1 << PSI_CPU | 1 << PSI_MEM))) {
+        send_last_response_without_coro(lwan, conn, HTTP_UNAVAILABLE);
+        coro_yield(conn->coro, CONN_CORO_ABORT);
+        __builtin_unreachable();
+    }
 
     if (request_buffer_size > DEFAULT_BUFFER_SIZE) {
         buffer = (struct lwan_value){

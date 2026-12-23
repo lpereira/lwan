@@ -27,6 +27,7 @@
 #include <sys/mman.h>
 
 #include "lwan-private.h"
+#include "lwan-psi.h"
 
 #if defined(__linux__) && defined(O_DIRECT) && O_DIRECT
 #define PIPE_DIRECT_FLAG O_DIRECT
@@ -174,6 +175,10 @@ static void *lwan_readahead_loop(void *data __attribute__((unused)))
 
         cmds = n_bytes / (ssize_t)sizeof(struct lwan_readahead_cmd);
         for (ssize_t i = 0; i < cmds; i++) {
+            if (lwan_psi_is_under_pressure_any(1 << PSI_IO | 1 << PSI_MEM)) {
+                continue;
+            }
+
             switch (cmd[i].cmd) {
             case READAHEAD_WILLNEED:
 #if defined(LWAN_HAVE_POSIX_FADVISE)

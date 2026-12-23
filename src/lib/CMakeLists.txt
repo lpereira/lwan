@@ -14,12 +14,13 @@ set(SOURCES
 	lwan-http-authorize.c
 	lwan-io-wrappers.c
 	lwan-job.c
+	lwan-log.c
+	lwan-psi.c
 	lwan-pubsub.c
 	lwan-readahead.c
 	lwan-request.c
 	lwan-response.c
 	lwan-socket.c
-	lwan-log.c
 	lwan-straitjacket.c
 	lwan-strbuf.c
 	lwan-tables.c

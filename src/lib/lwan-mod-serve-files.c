@@ -31,13 +31,14 @@
 #include "lwan-private.h"
 
 #include "hash.h"
+#include "int-to-str.h"
 #include "realpathat.h"
 #include "lwan-cache.h"
 #include "lwan-config.h"
 #include "lwan-io-wrappers.h"
 #include "lwan-mod-serve-files.h"
+#include "lwan-psi.h"
 #include "lwan-template.h"
-#include "int-to-str.h"
 
 #include "servefile-data.h"
 
@@ -493,6 +494,10 @@ static int try_open_compressed(const char *relpath,
     struct stat st;
     int ret, fd;
 
+    if (UNLIKELY(lwan_psi_is_under_pressure(1 << PSI_IO))) {
+        return -EBUSY;
+    }
+
     /* Try to serve a compressed file using sendfile() if $FILENAME.gz exists */
     ret = snprintf(gzpath, PATH_MAX, "%s.gz", relpath);
     if (UNLIKELY(ret < 0 || ret >= PATH_MAX))
@@ -801,8 +806,12 @@ static const struct cache_funcs *get_funcs(struct serve_files_priv *priv,
     if (UNLIKELY(!S_ISREG(st->st_mode)))
         return NULL;
 
-    /* It's not a directory: choose the fastest way to serve the file
-     * judging by its size. */
+    /* If the system is under memory pressure, try using sendfile
+     * regardless of the file size. */
+    if (lwan_psi_is_under_pressure(1 << PSI_MEM))
+        return &sendfile_funcs;
+
+    /* Otherwise, pick mmap if it's under a certain threshold. */
     if (st->st_size < MMAP_SIZE_THRESHOLD)
         return &mmap_funcs;
 
