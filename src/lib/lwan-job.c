@@ -25,45 +25,34 @@
 #include <sched.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
 #include <sys/time.h>
 #include <unistd.h>
 
+#include "lwan-arena.h"
 #include "lwan-private.h"
 #include "lwan-log.h"
-#include "list.h"
+#include "timeout.h"
 
 struct job {
-    struct list_node jobs;
     bool (*cb)(void *data);
     void *data;
+
+    struct timeout timeout;
+    int timeout_value;
 };
 
 static pthread_t self;
 static pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER;
-static bool running = false;
-static struct list_head jobs;
 
-static pthread_mutex_t job_wait_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t job_wait_cond = PTHREAD_COND_INITIALIZER;
+static struct timeouts *timeouts;
+static int epoll_fd = -1;
 
-static void
-timedwait(bool had_job)
-{
-    static int secs = 1;
-    struct timeval now;
+static struct arena job_arena;
 
-    if (had_job)
-        secs = 1;
-    else if (secs <= 15)
-        secs++;
-
-    gettimeofday(&now, NULL);
-
-    struct timespec rgtp = { now.tv_sec + secs, now.tv_usec * 1000 };
-    pthread_mutex_lock(&job_wait_mutex);
-    pthread_cond_timedwait(&job_wait_cond, &job_wait_mutex, &rgtp);
-    pthread_mutex_unlock(&job_wait_mutex);
-}
+DEFINE_ARRAY_TYPE(jobs_array, struct job *)
+struct jobs_array jobs_array;
 
 void lwan_job_thread_main_loop(void)
 {
@@ -75,38 +64,55 @@ void lwan_job_thread_main_loop(void)
     lwan_set_thread_name("job");
 
     while (true) {
-        pthread_mutex_lock(&job_wait_mutex);
-        if (!running) {
-            pthread_mutex_unlock(&job_wait_mutex);
-            return;
-        }
-        pthread_mutex_unlock(&job_wait_mutex);
-
-        bool had_job = false;
-
         if (LIKELY(!pthread_mutex_lock(&queue_mutex))) {
-            struct job *job;
+            struct epoll_event epoll_events[8];
+            struct timespec now;
 
-            list_for_each(&jobs, job, jobs)
-                had_job |= job->cb(job->data);
+            clock_gettime(monotonic_clock_id, &now);
+            timeouts_update(timeouts,
+                (timeout_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000));
+
+            int timeout = (int)timeouts_timeout(timeouts);
+            int n_events = epoll_wait(epoll_fd, epoll_events, 8, timeout);
+            if (n_events < 0) {
+                lwan_log_critical_perror("job thread epoll");
+                __builtin_unreachable();
+            }
+
+            while (true) {
+                struct timeout *t = timeouts_get(timeouts);
+
+                if (!t)
+                    break;
+
+                struct job *job = container_of(t, struct job, timeout);
+
+                if (job->cb(job->data)) {
+                    job->timeout_value = 1000;
+                } else if (job->timeout_value < 15000) {
+                    job->timeout_value += 1000;
+                } else {
+                    assert(job->timeout_value == 15000);
+                }
+
+                timeouts_add(timeouts, &job->timeout, (timeout_t)job->timeout_value);
+            }
 
             pthread_mutex_unlock(&queue_mutex);
         }
-
-        timedwait(had_job);
     }
 }
 
 void lwan_job_thread_init(void)
 {
-    assert(!running);
+    assert(epoll_fd == -1);
 
     lwan_log_debug("Initializing low priority job thread");
 
-    list_head_init(&jobs);
+    arena_init(&job_arena);
+    jobs_array_init(&jobs_array);
 
     self = pthread_self();
-    running = true;
 
 #ifdef SCHED_IDLE
     struct sched_param sched_param = {
@@ -115,25 +121,37 @@ void lwan_job_thread_init(void)
     if (pthread_setschedparam(self, SCHED_IDLE, &sched_param) < 0)
         lwan_log_perror("pthread_setschedparam");
 #endif  /* SCHED_IDLE */
+
+    epoll_fd = epoll_create1(EPOLL_CLOEXEC);
+    if (epoll_fd < 0) {
+        lwan_log_critical_perror("Couldn't create epoll for job thread");
+        __builtin_unreachable();
+    }
+
+    int timeout_error;
+    timeouts = timeouts_open(&timeout_error);
+    if (!timeouts) {
+        errno = timeout_error;
+        lwan_log_critical_perror("Could not initialize timer wheel for job thread");
+        __builtin_unreachable();
+    }
+
 }
 
 void lwan_job_thread_shutdown(void)
 {
+    assert(self != pthread_self());
+
     lwan_log_debug("Shutting down job thread");
 
     if (LIKELY(!pthread_mutex_lock(&queue_mutex))) {
-        struct job *node, *next;
         int r;
 
-        list_for_each_safe(&jobs, node, next, jobs) {
-            list_del(&node->jobs);
-            free(node);
-        }
+        arena_reset(&job_arena);
 
-        pthread_mutex_lock(&job_wait_mutex);
-        running = false;
-        pthread_cond_signal(&job_wait_cond);
-        pthread_mutex_unlock(&job_wait_mutex);
+        /* FIXME: need to signal epoll? */
+        close(epoll_fd);
+        epoll_fd = -1;
 
         r = pthread_join(self, NULL);
         if (r) {
@@ -141,6 +159,7 @@ void lwan_job_thread_shutdown(void)
             lwan_log_perror("pthread_join");
         }
 
+        timeouts_close(timeouts);
         pthread_mutex_unlock(&queue_mutex);
     }
 }
@@ -149,35 +168,60 @@ void lwan_job_add(bool (*cb)(void *data), void *data)
 {
     assert(cb);
 
-    struct job *job = calloc(1, sizeof(*job));
-    if (!job)
-        lwan_log_critical_perror("calloc");
-
-    job->cb = cb;
-    job->data = data;
-
     if (LIKELY(!pthread_mutex_lock(&queue_mutex))) {
-        list_add(&jobs, &job->jobs);
+        struct job *job = arena_alloc(&job_arena, sizeof(*job));
+        struct timespec now;
+
+        if (!job)
+            lwan_log_critical_perror("calloc");
+
+        job->cb = cb;
+        job->data = data;
+        job->timeout_value = 1000;
+
+        clock_gettime(monotonic_clock_id, &now);
+        timeouts_update(timeouts,
+            (timeout_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000));
+
+        timeouts_add(timeouts, &job->timeout, (timeout_t)job->timeout_value);
+
+        struct job **ptr = jobs_array_append(&jobs_array);
+        if (ptr) {
+            *ptr = job;
+        } else {
+            lwan_log_warning("Couldn't keep track of a job; deleting it is impossible");
+        }
+
         pthread_mutex_unlock(&queue_mutex);
     } else {
         lwan_log_warning("Couldn't lock job mutex");
-        free(job);
     }
+}
+
+static bool job_disabled(void *user_data __attribute__((unused)))
+{
+    return false;
 }
 
 void lwan_job_del(bool (*cb)(void *data), void *data)
 {
-    struct job *node, *next;
-
     assert(cb);
 
-    if (LIKELY(!pthread_mutex_lock(&queue_mutex))) {
-        list_for_each_safe(&jobs, node, next, jobs) {
-            if (cb == node->cb && data == node->data) {
-                list_del(&node->jobs);
-                free(node);
+    if (!pthread_mutex_lock(&queue_mutex)) {
+        struct job **iter;
+
+        LWAN_ARRAY_FOREACH(&jobs_array, iter) {
+            struct job *job = *iter;
+
+            if (job->cb == cb && job->data == data) {
+                job->cb = job_disabled;
+                job->data = NULL;
+                break;
             }
         }
+
         pthread_mutex_unlock(&queue_mutex);
+    } else {
+        lwan_log_warning("couldn't delete job");
     }
 }
