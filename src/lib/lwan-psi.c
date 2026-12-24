@@ -36,13 +36,13 @@ static struct psi {
     struct timeout timeout;
     int fd;
 } psi[] = {
-    [PSI_MEM] = {.trigger = "some 1000000 2000000", /* 1s over 2s */
+    [PSI_MEM] = {.trigger = "some 2000000 6000000", /* 2s over 6s */
                  .path = "/proc/pressure/memory",
                  .fd = -1},
-    [PSI_IO] = {.trigger = "some 1500000 2000000", /* 1.5s over 2s */
+    [PSI_IO] = {.trigger = "some 3000000 6000000", /* 3s over 6s */
                 .path = "/proc/pressure/io",
                 .fd = -1},
-    [PSI_CPU] = {.trigger = "some 1000000 2000000", /* 1s over 2s */
+    [PSI_CPU] = {.trigger = "some 4000000 6000000", /* 4s over 6s */
                  .path = "/proc/pressure/cpu",
                  .fd = -1},
 };
