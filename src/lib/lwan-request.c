@@ -594,7 +594,13 @@ static void parse_key_values(struct lwan_request *request,
         } else {
             key_len = (size_t)(value - key - 1);
             value_len = ptr ? (size_t)(ptr - value - 1) : (size_t)(end - value);
-            assert(value_len == strlen(value));
+            if (value[value_len] != '\0') {
+                /* On pipelined requests, there's no NUL terminator at the
+                 * end of the body data; temporarily copy the value and make
+                 * sure it ends with a terminating NUL.
+                 * See: https://github.com/lpereira/lwan/security/advisories/GHSA-59hw-m4f3-3xc3 */
+                value = coro_strndup(request->conn->coro, value, value_len);
+            }
             if (UNLIKELY(decode_value(value, value_len) < 0)) {
                 /* Disallow values that failed decoding, but allow empty values */
                 goto error;
