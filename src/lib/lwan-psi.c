@@ -22,6 +22,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/epoll.h>
 #include <unistd.h>
 
@@ -104,6 +105,13 @@ void lwan_psi_shutdown(void)
 #endif
 }
 
+#if !defined(NDEBUG) && defined(__linux__)
+static const char *trigger_name(const struct psi *p)
+{
+    return strrchr(p->path, '/') + 1;
+}
+#endif
+
 enum psi_kind lwan_psi_handle_event(struct psi *p)
 {
 #ifdef __linux__
@@ -111,7 +119,7 @@ enum psi_kind lwan_psi_handle_event(struct psi *p)
         int index = (int)(p - &psi[0]);
         atomic_fetch_or_explicit(&under_pressure, 1 << index,
                                  memory_order_relaxed);
-        lwan_log_debug("PSI trigger %s tripped", psi[index].path);
+        lwan_log_debug("Tripped PSI trigger '%s'", trigger_name(&psi[index]));
         return (enum psi_kind)index;
     }
 #endif
@@ -122,6 +130,7 @@ void lwan_psi_reset_pressure(enum psi_kind kind)
 {
     atomic_fetch_and_explicit(&under_pressure, ~(1 << kind),
                               memory_order_relaxed);
+    lwan_log_debug("Reset PSI trigger '%s'", trigger_name(&psi[kind]));
 }
 
 bool lwan_psi_is_under_pressure(uint32_t mask)
