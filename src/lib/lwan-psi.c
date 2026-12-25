@@ -25,7 +25,6 @@
 #include <sys/epoll.h>
 #include <unistd.h>
 
-#include "timeout.h"
 #include "lwan-private.h"
 #include "lwan-psi.h"
 
@@ -33,7 +32,6 @@
 static struct psi {
     const char *trigger;
     const char *path;
-    struct timeout timeout;
     int fd;
 } psi[] = {
     [PSI_MEM] = {.trigger = "some 2000000 6000000", /* 2s over 6s */
@@ -87,21 +85,14 @@ bool lwan_psi_init(int epoll_fd)
     return true;
 
 cleanup:
-    for (int i = 0; i < PSI_MAX; i++) {
-        struct psi *p = &psi[i];
-        if (p->fd >= 0) {
-            close(p->fd);
-            p->fd = -1;
-        }
-    }
-
+    lwan_psi_shutdown();
     return false;
 #else
     return true;
 #endif
 }
 
-void lwan_psi_shutdown(int epoll_fd)
+void lwan_psi_shutdown(void)
 {
 #ifdef __linux__
     for (int i = 0; i < PSI_MAX; i++) {
@@ -113,11 +104,10 @@ void lwan_psi_shutdown(int epoll_fd)
 #endif
 }
 
-enum psi_kind lwan_psi_handle_event(void *event)
+enum psi_kind lwan_psi_handle_event(struct psi *p)
 {
 #ifdef __linux__
-    struct psi *p = event;
-    if (p >= &psi[0] && p <= &psi[PSI_MAX]) {
+    if (p >= &psi[0] && p < &psi[PSI_MAX]) {
         int index = (int)(p - &psi[0]);
         atomic_fetch_or_explicit(&under_pressure, 1 << index,
                                  memory_order_relaxed);

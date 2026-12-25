@@ -27,10 +27,12 @@ enum psi_kind {
     PSI_MAX,
 };
 
-bool lwan_psi_init(int epoll_fd);
-void lwan_psi_shutdown(int epoll_fd);
+struct psi;
 
-enum psi_kind lwan_psi_handle_event(void *event);
+bool lwan_psi_init(int epoll_fd);
+void lwan_psi_shutdown(void);
+
+enum psi_kind lwan_psi_handle_event(struct psi *event);
 void lwan_psi_reset_pressure(enum psi_kind kind);
 
 bool lwan_psi_is_under_pressure(uint32_t mask);

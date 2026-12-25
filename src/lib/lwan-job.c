@@ -53,11 +53,10 @@ static bool reset_pressure(void *data)
     enum psi_kind kind = (enum psi_kind)(uintptr_t)data;
 
     lwan_psi_reset_pressure(kind);
+
 #ifdef LWAN_HAVE_MALLOC_TRIM
-    if (kind == PSI_MEM) {
-        lwan_log_debug("Under memory pressure; trying to reclaim memory");
+    if (kind == PSI_MEM)
         malloc_trim(0);
-    }
 #endif
 
     return true;
@@ -208,7 +207,7 @@ void lwan_job_thread_shutdown(void)
         jobs_array_reset(&jobs_array);
 
         /* FIXME: need to signal epoll? */
-        lwan_psi_shutdown(epoll_fd);
+        lwan_psi_shutdown();
         close(epoll_fd);
         epoll_fd = -1;
 
