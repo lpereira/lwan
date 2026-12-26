@@ -65,8 +65,9 @@ class LwanTest(unittest.TestCase):
     for file_to_copy in self.files_to_copy[harness]:
       file_to_copy = os.path.join(ROOT_SRC_DIR, file_to_copy)
       base = os.path.basename(file_to_copy)
-      shutil.copyfile(file_to_copy, base)
-      self.files_to_remove.append(base)
+      dest = os.path.join(BUILD_DIR, base)
+      shutil.copyfile(file_to_copy, dest)
+      self.files_to_remove.append(dest)
 
     htpasswd_path = os.path.join(BUILD_DIR, 'htpasswd')
     open(htpasswd_path, 'w').close()
@@ -86,8 +87,14 @@ class LwanTest(unittest.TestCase):
       for request_try in range(20):
         try:
           r = requests.get('http://127.0.0.1:8080/hello', timeout=1)
-          self.assertEqual(r.status_code, 200)
-          return
+          if r.status_code == 200:
+            return
+          else:
+            self.lwan.terminate()
+            self.lwan.communicate(timeout=1)
+            raise Exception(f"Testrunner was up, but path /hello does not answer correctly "
+                            f"(received {r.status_code}, expected 200). This is likely an error"
+                            f"in the testrunner configuration.")
         except requests.ConnectionError:
           time.sleep(0.1)
           if self.lwan.poll() is not None:
