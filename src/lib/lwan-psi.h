@@ -27,6 +27,8 @@ enum psi_kind {
     PSI_MAX,
 };
 
+#define PSI_REARM_TIMEOUT 6000
+
 struct psi;
 
 bool lwan_psi_init(int epoll_fd);

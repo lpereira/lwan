@@ -77,8 +77,6 @@ static struct job psi_job[PSI_MAX] = {
     },
 };
 
-#define PSI_REARM_TIMEOUT 2000
-
 static pthread_t self;
 static pthread_mutex_t queue_mutex = PTHREAD_MUTEX_INITIALIZER;
 

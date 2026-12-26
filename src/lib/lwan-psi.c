@@ -70,6 +70,7 @@ bool lwan_psi_init(int epoll_fd)
         }
 
         /* +1 for the NUL terminator (PSI requires it!) */
+        /* FIXME: ensure PSI_REARM_TIMEOUT makes sense with the trigger */
         if (write(p->fd, p->trigger, strlen(p->trigger) + 1) < 0) {
             lwan_log_perror("Could not register trigger for PSI %s", p->path);
             goto cleanup;
