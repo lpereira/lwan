@@ -127,7 +127,10 @@ void lwan_psi_reset_pressure(enum psi_kind kind)
 bool lwan_psi_is_under_pressure(uint32_t mask)
 {
 #ifdef __linux__
-    return (ATOMIC_READ(under_pressure) & mask) == mask;
+    uint32_t pressure =
+        atomic_load_explicit(&under_pressure, memory_order_relaxed);
+
+    return (pressure & mask) == mask;
 #else
     return false;
 #endif
@@ -136,7 +139,7 @@ bool lwan_psi_is_under_pressure(uint32_t mask)
 bool lwan_psi_is_under_pressure_any(uint32_t mask)
 {
 #ifdef __linux__
-    return ATOMIC_READ(under_pressure) & mask;
+    return atomic_load_explicit(&under_pressure, memory_order_relaxed) & mask;
 #else
     return false;
 #endif
