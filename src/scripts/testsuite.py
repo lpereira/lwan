@@ -69,7 +69,10 @@ class LwanTest(unittest.TestCase):
       file_to_copy = os.path.join(ROOT_SRC_DIR, file_to_copy)
       base = os.path.basename(file_to_copy)
       dest = os.path.join(BUILD_DIR, base)
-      shutil.copyfile(file_to_copy, dest)
+      try:
+        shutil.copyfile(file_to_copy, dest)
+      except shutil.SameFileError:
+        pass
       self.files_to_remove.append(dest)
 
     htpasswd_path = os.path.join(BUILD_DIR, 'htpasswd')
