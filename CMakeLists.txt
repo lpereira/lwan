@@ -446,6 +446,7 @@ if (LUA_FOUND AND Python3_Interpreter_FOUND)
 	add_custom_target(testsuite
 		COMMAND ${Python3_EXECUTABLE}
 			${PROJECT_SOURCE_DIR}/src/scripts/testsuite.py -v ${CMAKE_BINARY_DIR}
+		USES_TERMINAL
 		DEPENDS testrunner techempower
 		WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
 		COMMENT "Running test suite.")
