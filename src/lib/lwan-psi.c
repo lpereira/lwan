@@ -90,6 +90,7 @@ cleanup:
     lwan_psi_shutdown();
     return false;
 #else
+    (void)epoll_fd;
     return true;
 #endif
 }
@@ -123,15 +124,21 @@ enum psi_kind lwan_psi_handle_event(struct psi *p)
         lwan_log_debug("Tripped PSI trigger '%s'", trigger_name(&psi[index]));
         return (enum psi_kind)index;
     }
+#else
+    (void)p;
 #endif
     return PSI_MAX;
 }
 
 void lwan_psi_reset_pressure(enum psi_kind kind)
 {
+#ifdef __linux__
     atomic_fetch_and_explicit(&under_pressure, ~(1 << kind),
                               memory_order_relaxed);
     lwan_log_debug("Reset PSI trigger '%s'", trigger_name(&psi[kind]));
+#else
+    (void)kind;
+#endif
 }
 
 bool lwan_psi_is_under_pressure(uint32_t mask)
@@ -139,6 +146,7 @@ bool lwan_psi_is_under_pressure(uint32_t mask)
 #ifdef __linux__
     return (ATOMIC_READ(under_pressure) & mask) == mask;
 #else
+    (void)mask;
     return false;
 #endif
 }
@@ -148,6 +156,7 @@ bool lwan_psi_is_under_pressure_any(uint32_t mask)
 #ifdef __linux__
     return ATOMIC_READ(under_pressure) & mask;
 #else
+    (void)mask;
     return false;
 #endif
 }
