@@ -103,54 +103,75 @@ void lwan_job_thread_main_loop(void)
     lwan_set_thread_name("job");
 
     while (true) {
+        struct epoll_event epoll_events[8];
+        struct timespec now;
+        int timeout;
+
+        clock_gettime(monotonic_clock_id, &now);
+
         if (LIKELY(!pthread_mutex_lock(&queue_mutex))) {
-            struct epoll_event epoll_events[8];
-            struct timespec now;
-
-            clock_gettime(monotonic_clock_id, &now);
-            timeouts_update(timeouts,
-                (timeout_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000));
-
-            int timeout = (int)timeouts_timeout(timeouts);
-            int n_events = epoll_wait(epoll_fd, epoll_events, 8, timeout);
-            if (n_events < 0) {
-                lwan_log_critical_perror("job thread epoll");
-                __builtin_unreachable();
-            }
-
-            for (int i = 0; i < n_events; i++) {
-                struct epoll_event *ev = &epoll_events[i];
-                if (ev->data.ptr) {
-                    enum psi_kind kind = lwan_psi_handle_event(ev->data.ptr);
-                    if (kind != PSI_MAX) {
-                        timeouts_add(timeouts, &psi_job[kind].timeout,
-                                     PSI_REARM_TIMEOUT);
-                    }
-                }
-            }
-
-            while (true) {
-                struct timeout *t = timeouts_get(timeouts);
-
-                if (!t)
-                    break;
-
-                struct job *job = container_of(t, struct job, timeout);
-
-                if (job->cb && job->cb(job->data)) {
-                    job->timeout_value = 1000;
-                } else if (job->timeout_value < 15000) {
-                    job->timeout_value += 1000;
-                } else {
-                    assert(job->timeout_value == 15000);
-                }
-
-                if (should_rearm(job)) {
-                    timeouts_add(timeouts, &job->timeout, (timeout_t)job->timeout_value);
-                }
-            }
-
+            timeouts_update(timeouts, (timeout_t)(now.tv_sec * 1000 +
+                                                  now.tv_nsec / 1000000));
+            timeout = (int)timeouts_timeout(timeouts);
             pthread_mutex_unlock(&queue_mutex);
+        } else {
+            continue;
+        }
+
+        int n_events = epoll_wait(epoll_fd, epoll_events, 8, timeout);
+        if (n_events < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            lwan_log_critical_perror("job thread epoll");
+            __builtin_unreachable();
+        }
+
+        for (int i = 0; i < n_events; i++) {
+            struct epoll_event *ev = &epoll_events[i];
+
+            if (!ev->data.ptr) {
+                continue;
+            }
+
+            enum psi_kind kind = lwan_psi_handle_event(ev->data.ptr);
+            if (kind == PSI_MAX) {
+                continue;
+            }
+
+            if (LIKELY(!pthread_mutex_lock(&queue_mutex))) {
+                timeouts_add(timeouts, &psi_job[kind].timeout,
+                             PSI_REARM_TIMEOUT);
+                pthread_mutex_unlock(&queue_mutex);
+            }
+        }
+
+        while (true) {
+            struct timeout *t = timeouts_get(timeouts);
+
+            if (!t)
+                break;
+
+            struct job *job = container_of(t, struct job, timeout);
+
+            if (job->cb && job->cb(job->data)) {
+                job->timeout_value = 1000;
+            } else if (job->timeout_value < 15000) {
+                job->timeout_value += 1000;
+            } else {
+                assert(job->timeout_value == 15000);
+            }
+
+            if (!should_rearm(job)) {
+                continue;
+            }
+
+            if (LIKELY(!pthread_mutex_lock(&queue_mutex))) {
+                timeouts_add(timeouts, &job->timeout,
+                             (timeout_t)job->timeout_value);
+                pthread_mutex_unlock(&queue_mutex);
+            }
         }
     }
 }
