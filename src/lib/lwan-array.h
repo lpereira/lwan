@@ -161,7 +161,7 @@ struct lwan_array *coro_lwan_array_new(struct coro *coro,
         if (array->base.elements) {                                            \
             assert(index < array->base.elements);                              \
             array->base.elements--;                                            \
-            element_type_ *elements = array->base.base;                        \
+            element_type_ *elements = (element_type_ *)array->base.base;       \
             elements[index] = elements[array->base.elements];                  \
         }                                                                      \
     }
