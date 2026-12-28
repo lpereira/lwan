@@ -1155,6 +1155,10 @@ AI-assisted contributions are *not* accepted in Lwan, as they impose
 a large review burden on the maintainer.  Instead of opening AI-generated
 PRs, please submit concise bug reports with a reliable reproducer.
 
+A "de minimis" exception may apply at the maintainer's discretion; however,
+contributions made by or assisted by AI that fall into this exception won't
+be credited, as it's unclear who owns the copyright for AI-generated works.
+
 Portability
 -----------
 
