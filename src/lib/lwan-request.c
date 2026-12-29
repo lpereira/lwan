@@ -737,8 +737,20 @@ identify_http_path(struct lwan_request *request, char *buffer)
 }
 
 __attribute__((noinline)) static void set_header_value(
-    struct lwan_value *header, char *end, char *p, size_t header_len)
+    struct lwan_value *header, char *end, char *p, const char *expected,
+    size_t header_len)
 {
+    /* parse_headers() only dispatches on the first four characters of
+     * the header name (and, for Accept-/Content- headers, the next
+     * four), so
+     * the remainder must be verified here.  Without this, a header such
+     * as "Content-LenAbc:" is treated as Content-Length even though
+     * lwan_request_get_header() -- and any intermediary -- sees an
+     * unrelated header, which is a request-smuggling primitive when
+     * lwan sits behind a proxy. */
+    if (UNLIKELY(!strcaseequal_neutral_len(p, expected, header_len)))
+        return;
+
     p += header_len;
 
     if (LIKELY(string_as_uint16(p) == STR2_INT(':', ' '))) {
@@ -760,7 +772,7 @@ __attribute__((noinline)) static void set_header_value(
 #define SET_HEADER_VALUE(dest, hdr)                                            \
     do {                                                                       \
         const size_t header_len = HEADER_LENGTH(hdr);                          \
-        set_header_value(&(helper->dest), end, p, header_len);                 \
+        set_header_value(&(helper->dest), end, p, hdr, header_len);            \
     } while (0)
 
 static ALWAYS_INLINE ssize_t find_headers(char **header_start,
@@ -885,6 +897,43 @@ static bool parse_headers(struct lwan_request_parser_helper *helper,
     helper->n_header_start = (size_t)n_headers;
     return true;
 }
+
+#ifndef NDEBUG
+LWAN_SELF_TEST(parse_headers_exact_names)
+{
+    /* Headers that merely share the dispatched prefix and the total
+     * name length with a known header must not be recognised as it,
+     * while the genuine headers (any case) still are. */
+    /* parse_headers() is called with a pointer to the '\n' ending the
+     * request line, hence the leading newline.  The genuine
+     * Content-Length comes first so that a recognised look-alike
+     * would overwrite it. */
+    char buffer[] = "\ncontent-length: 7\r\n"
+                    "Content-LenAbc: 5\r\n"
+                    "ConnAbcdef: close\r\n"
+                    "RangQ: bytes=0-1\r\n"
+                    "Accept-EncAbcde: gzip\r\n"
+                    "Content-TypQ: text/html\r\n"
+                    "Host: example\r\n"
+                    "\r\n";
+    char *header_start[N_HEADER_START];
+    struct lwan_value whole = {.value = buffer, .len = sizeof(buffer) - 1};
+    struct lwan_request_parser_helper helper = {
+        .buffer = &whole,
+        .header_start = header_start,
+    };
+
+    assert(parse_headers(&helper, buffer));
+    assert(helper.content_length.len == 1);
+    assert(helper.content_length.value[0] == '7');
+    assert(helper.connection.len == 0);
+    assert(helper.range.raw.len == 0);
+    assert(helper.accept_encoding.len == 0);
+    assert(helper.content_type.len == 0);
+    assert(helper.host.len == sizeof("example") - 1);
+}
+#endif
+
 #undef HEADER_LENGTH
 #undef SET_HEADER_VALUE
 
