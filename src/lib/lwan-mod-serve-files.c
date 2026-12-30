@@ -100,7 +100,7 @@ struct serve_files_priv {
 
     enum serve_files_priv_flags flags;
 
-    const char *index_html;
+    char *index_html;
     char *prefix;
 
     struct lwan_tpl *directory_list_tpl;
@@ -973,7 +973,7 @@ static void *serve_files_create(const char *prefix, void *args)
     canonical_root = lwan_get_real_root_path(settings->root_path);
     if (!canonical_root) {
         lwan_log_perror("Could not obtain real path of \"%s\"",
-                           settings->root_path);
+                        settings->root_path);
         goto out_realpath;
     }
 
@@ -1005,10 +1005,9 @@ static void *serve_files_create(const char *prefix, void *args)
         priv->directory_list_tpl = lwan_tpl_compile_file(
             settings->directory_list_template, file_list_desc);
     } else {
-        priv->directory_list_tpl =
-            lwan_tpl_compile_value_full(servefile_template_value,
-                                        file_list_desc,
-                                        LWAN_TPL_FLAG_CONST_TEMPLATE);
+        priv->directory_list_tpl = lwan_tpl_compile_value_full(
+            servefile_template_value, file_list_desc,
+            LWAN_TPL_FLAG_CONST_TEMPLATE);
     }
     if (!priv->directory_list_tpl) {
         lwan_log_error("Could not compile directory list template");
@@ -1021,11 +1020,17 @@ static void *serve_files_create(const char *prefix, void *args)
         goto out_tpl_prefix_copy;
     }
 
+    char *index_html =
+        strdup(settings->index_html ? settings->index_html : "index.html");
+    if (!index_html) {
+        lwan_log_error("Could not copy index_html setting");
+        goto out_index_html_copy;
+    }
+
     priv->root_path = canonical_root;
     priv->root_path_len = strlen(canonical_root);
     priv->root_fd = root_fd;
-    priv->index_html =
-        settings->index_html ? settings->index_html : "index.html";
+    priv->index_html = index_html;
 
     priv->read_ahead = settings->read_ahead;
 
@@ -1038,6 +1043,8 @@ static void *serve_files_create(const char *prefix, void *args)
 
     return priv;
 
+out_index_html_copy:
+    free(priv->prefix);
 out_tpl_prefix_copy:
 out_tpl_compile:
     cache_destroy(priv->cache);
@@ -1087,6 +1094,7 @@ static void serve_files_destroy(void *data)
     close(priv->root_fd);
     free(priv->root_path);
     free(priv->prefix);
+    free(priv->index_html);
     free(priv);
 }
 
