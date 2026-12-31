@@ -1271,7 +1271,6 @@ void lwan_init_with_config(struct lwan *l, const struct lwan_config *config)
     /* These will only print debugging messages. Debug messages are always
      * printed if we're on a debug build, so the quiet setting will be
      * respected. */
-    lwan_job_thread_init();
     lwan_tables_init();
 
     /* Get the number of CPUs here because straightjacket might be active
@@ -1285,6 +1284,13 @@ void lwan_init_with_config(struct lwan *l, const struct lwan_config *config)
         build_response_headers(l, config->global_headers);
 
     lwan_response_init(l);
+
+    /* The main thread will become the job thread, so even when
+     * LWAN_HAVE_LANDLOCK and without LANDLOCK_RESTRICT_SELF_TSYNC,
+     * the rule enforcement should be in place even for this thread. */
+    lwan_job_thread_init(l);
+
+    try_setup_from_config(l, config, true);
 
     /* Continue initialization as normal. */
     lwan_log_debug("Initializing lwan web server");
@@ -1325,9 +1331,7 @@ void lwan_init_with_config(struct lwan *l, const struct lwan_config *config)
 
     signal(SIGPIPE, SIG_IGN);
 
-    lwan_readahead_init();
     lwan_http_authorize_init();
-    lwan_thread_init(l);
 }
 
 void lwan_shutdown(struct lwan *l)
@@ -1359,13 +1363,18 @@ void lwan_shutdown(struct lwan *l)
     lwan_readahead_shutdown();
 }
 
-void lwan_main_loop(struct lwan *l __attribute__((unused)))
+void lwan_main_loop(struct lwan *l)
 {
 #if defined(LWAN_HAVE_LANDLOCK)
+    /* In the Landlock userspace-api docs, it recommends enforcing
+     * the ruleset before creating other threads.  */
     if (!lwan_landlock_enforce()) {
         lwan_log_critical("Could not enable Landlock");
     }
 #endif
+    lwan_readahead_init();
+    lwan_thread_init(l);
+
     pthread_barrier_wait(&l->thread.barrier);
 
     lwan_log_info("Ready to serve");
