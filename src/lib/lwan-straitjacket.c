@@ -185,7 +185,8 @@ LWAN_LAZY_GLOBAL(struct lwan_landlock *, get_landlock_ruleset)
     }
 
     ll->restrict_flags =
-        LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON | LANDLOCK_RESTRICT_SELF_TSYNC;
+        LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON | LANDLOCK_RESTRICT_SELF_TSYNC |
+        LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS;
     switch (abi) {
     case 1 ... 6:
         ll->restrict_flags &= ~(LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON |
@@ -194,6 +195,9 @@ LWAN_LAZY_GLOBAL(struct lwan_landlock *, get_landlock_ruleset)
         /* fallthrough */
     case 7:
         ll->restrict_flags &= ~LANDLOCK_RESTRICT_SELF_TSYNC;
+        /* fallthrough */
+    case 8 ... 10:
+        ll->restrict_flags &= ~LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS;
     }
 
     /* From the Linux kernel doc: "To be compatible with older Linux
@@ -376,9 +380,11 @@ bool lwan_landlock_enforce(void)
         return false;
     }
 
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) {
-        lwan_log_perror("Failed to restrict privileges");
-        return false;
+    if (!(ll->restrict_flags & LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS)) {
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) {
+            lwan_log_perror("Failed to restrict privileges");
+            return false;
+        }
     }
 
     if (lwan_landlock_restrict_self(ll->ruleset_fd, ll->restrict_flags)) {
