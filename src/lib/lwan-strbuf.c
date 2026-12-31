@@ -72,7 +72,7 @@ bool grow_buffer_if_needed_internal(struct lwan_strbuf *s, size_t size)
             return false;
 
         memcpy(buffer, s->buffer, s->used);
-        buffer[s->used + 1] = '\0';
+        buffer[s->used] = '\0';
 
         s->flags |= BUFFER_MALLOCD;
         s->buffer = buffer;
