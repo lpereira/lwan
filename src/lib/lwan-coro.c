@@ -97,6 +97,11 @@ struct coro {
 
     int64_t yield_value;
 
+    /* Important: the only place that allocates memory from this arena is
+     * in coro_malloc().  It's also the only place that sets up a deferred
+     * callback to reset this arena.  Please ensure that this callback is
+     * set up in other places if places other than coro_malloc() allocates
+     * through this arena. */
     struct arena arena;
 
 #if defined(INSTRUMENT_FOR_VALGRIND)
@@ -254,7 +259,6 @@ void coro_reset(struct coro *coro, coro_function_t func, void *data)
     unsigned char *stack = coro->stack;
 
     coro_deferred_run(coro, 0);
-    arena_reset(&coro->arena);
     coro_defer_array_reset(&coro->defer);
 
 #if defined(__x86_64__)
@@ -376,7 +380,6 @@ void coro_free(struct coro *coro)
     assert(coro);
 
     coro_deferred_run(coro, 0);
-    arena_reset(&coro->arena);
     coro_defer_array_reset(&coro->defer);
 
 #if defined(INSTRUMENT_FOR_VALGRIND)
@@ -502,8 +505,20 @@ void *coro_malloc_full(struct coro *coro,
     return ptr;
 }
 
+static void reset_arena(void *ptr)
+{
+    arena_reset(ptr);
+}
+
 void *coro_malloc(struct coro *coro, size_t size)
 {
+    if (!ptr_array_len(&coro->arena.ptrs)) {
+        coro_deferred r = coro_defer(coro, reset_arena, &coro->arena);
+        if (UNLIKELY(r < 0)) {
+            return NULL;
+        }
+    }
+
     return arena_alloc(&coro->arena, size);
 }
 
