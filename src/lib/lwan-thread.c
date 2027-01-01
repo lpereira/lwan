@@ -1389,7 +1389,7 @@ static bool read_cpu_topology(struct lwan *l, uint32_t siblings[])
         sib = fopen(path, "re");
         if (!sib) {
             lwan_log_warning("Could not open `%s` to determine CPU topology",
-                                path);
+                             path);
             return false;
         }
 
@@ -1399,7 +1399,8 @@ static bool read_cpu_topology(struct lwan *l, uint32_t siblings[])
             break;
         case 3: /* SMT */
             if (!(separator == ',' || separator == '-')) {
-                lwan_log_critical("Expecting either ',' or '-' for sibling separator");
+                lwan_log_critical(
+                    "Expecting either ',' or '-' for sibling separator");
                 __builtin_unreachable();
             }
 
@@ -1427,11 +1428,45 @@ static bool read_cpu_topology(struct lwan *l, uint32_t siblings[])
 
         if (siblings[i] >= l->available_cpus) {
             lwan_log_warning("CPU information topology says CPU %d exists, "
-                                "but max available CPUs is %d (online CPUs: %d). "
-                                "Is Lwan running in a (broken) container?",
-                                siblings[i], l->available_cpus, l->online_cpus);
+                             "but max available CPUs is %d (online CPUs: %d). "
+                             "Is Lwan running in a (broken) container?",
+                             siblings[i], l->available_cpus, l->online_cpus);
             return false;
         }
+    }
+
+    int *counts = calloc(l->available_cpus, sizeof(int));
+    if (!counts) {
+        lwan_log_critical("Could not validate CPU topology");
+        __builtin_unreachable();
+    }
+    for (unsigned int i = 0; i < l->available_cpus; i++) {
+        counts[siblings[i]]++;
+    }
+    bool anomaly = false;
+    for (unsigned int i = 0; i < l->available_cpus; i++) {
+        unsigned int sibling = siblings[i];
+
+        if (counts[sibling] == 0) {
+            lwan_log_warning("CPU core %d has no siblings! Are all CPU cores enabled?", i);
+            anomaly = true;
+            break;
+        }
+
+        if (counts[sibling] > 2) {
+            lwan_log_warning("CPU core %d has more siblings than expected", i);
+            anomaly = true;
+            break;
+        }
+    }
+    free(counts);
+    if (anomaly) {
+        lwan_log_warning("Please file an issue on https://github.com/lpereira/lwan with:");
+        lwan_log_warning("   - Output of `lstopo`");
+        lwan_log_warning("   - Output of `lscpu`");
+        lwan_log_warning("   - Linux kernel version, container runtime, etc.");
+
+        return false;
     }
 
     return true;
