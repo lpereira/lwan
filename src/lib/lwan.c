@@ -70,6 +70,7 @@ static const struct lwan_config default_config = {
     .max_put_data_size = 10 * DEFAULT_BUFFER_SIZE,
     .allow_put_temp_file = false,
     .max_file_descriptors = 524288,
+    .psi = true,
 };
 
 LWAN_HANDLER_ROUTE(brew_coffee, NULL /* do not autodetect this route */)
@@ -665,6 +666,9 @@ static bool setup_from_config(struct lwan *lwan, const char *path)
             if (streq(line->key, "keep_alive_timeout")) {
                 lwan->config.keep_alive_timeout = (unsigned int)parse_long(
                     line->value, default_config.keep_alive_timeout);
+            } else if (streq(line->key, "psi")) {
+                lwan->config.psi =
+                    parse_bool(line->value, default_config.psi);
             } else if (streq(line->key, "quiet")) {
                 lwan->config.quiet =
                     parse_bool(line->value, default_config.quiet);
@@ -1278,19 +1282,17 @@ void lwan_init_with_config(struct lwan *l, const struct lwan_config *config)
      * get_number_of_cpus() to get incorrect fallback values. */
     get_number_of_cpus(l);
 
+    /* The main thread will become the job thread, so even when
+     * LWAN_HAVE_LANDLOCK and without LANDLOCK_RESTRICT_SELF_TSYNC,
+     * the rule enforcement should be in place even for this thread. */
+    lwan_job_thread_init();
+
     try_setup_from_config(l, config);
 
     if (!l->headers.len)
         build_response_headers(l, config->global_headers);
 
     lwan_response_init(l);
-
-    /* The main thread will become the job thread, so even when
-     * LWAN_HAVE_LANDLOCK and without LANDLOCK_RESTRICT_SELF_TSYNC,
-     * the rule enforcement should be in place even for this thread. */
-    lwan_job_thread_init(l);
-
-    try_setup_from_config(l, config, true);
 
     /* Continue initialization as normal. */
     lwan_log_debug("Initializing lwan web server");
@@ -1332,6 +1334,9 @@ void lwan_init_with_config(struct lwan *l, const struct lwan_config *config)
     signal(SIGPIPE, SIG_IGN);
 
     lwan_http_authorize_init();
+
+    if (l->config.psi)
+        lwan_job_thread_init_psi();
 }
 
 void lwan_shutdown(struct lwan *l)

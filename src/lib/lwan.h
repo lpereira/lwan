@@ -534,6 +534,7 @@ struct lwan_config {
     unsigned int allow_cors : 1;
     unsigned int allow_post_temp_file : 1;
     unsigned int allow_put_temp_file : 1;
+    unsigned int psi : 1;
 };
 
 struct lwan {

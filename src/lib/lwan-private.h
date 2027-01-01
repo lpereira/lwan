@@ -168,6 +168,7 @@ void lwan_log_init(struct lwan *l);
 void lwan_log_shutdown(struct lwan *l);
 
 void lwan_job_thread_init(void);
+void lwan_job_thread_init_psi(void);
 void lwan_job_thread_main_loop(void);
 void lwan_job_thread_shutdown(void);
 void lwan_job_add(bool (*cb)(void *data), void *data);

@@ -374,6 +374,7 @@ can be decided automatically, so some configuration options are provided.
 | `request_buffer_size` | `int` | `4096` | Request buffer size length. If larger than the default of `4096`, it'll be dynamically allocated. |
 | `allow_temp_files` | `str` | `""` | Use temporary files; set to `post` for POST requests, `put` for PUT requests, or `all` (equivalent to setting to `post put`) for both.|
 | `error_template` | `str` | Default error template | Template for error codes. See variables below. |
+| `psi` | `bool` | `true` | Monitors the [Pressure Stall Information](https://docs.kernel.org/accounting/psi.html) to adapt Lwan's behavior depending on the system load. |
 
 #### Variables for `error_template`
 

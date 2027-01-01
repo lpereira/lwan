@@ -208,7 +208,10 @@ void lwan_job_thread_init(void)
         lwan_log_critical_perror("Could not initialize timer wheel for job thread");
         __builtin_unreachable();
     }
+}
 
+void lwan_job_thread_init_psi(void)
+{
     /* FIXME: what to do when PSI fails to initialize? */
     lwan_psi_init(epoll_fd);
 }
