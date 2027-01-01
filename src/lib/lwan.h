@@ -193,7 +193,7 @@ enum lwan_handler_flags {
 };
 
 /* 1<<0 set: response has body; see has_response_body() in lwan-response.c */
-/* 1<<3 set: request has body; see request_has_body() in lwan-request.c */
+/* 1<<3 set: request has body; see method_allows_body() in lwan-request.c */
 #define FOR_EACH_REQUEST_METHOD(X)                                                \
     X(GET, get, (1 << 0), (STR4_INT('G', 'E', 'T', ' ')), 0.6)                    \
     X(POST, post, (1 << 3 | 1 << 1 | 1 << 0), (STR4_INT('P', 'O', 'S', 'T')), 0.2)\

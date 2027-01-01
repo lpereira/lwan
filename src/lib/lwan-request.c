@@ -1702,11 +1702,21 @@ lwan_request_websocket_upgrade(struct lwan_request *request)
     return HTTP_SWITCHING_PROTOCOLS;
 }
 
-static inline bool request_has_body(const struct lwan_request *request)
+static inline bool method_allows_body(const struct lwan_request *request)
 {
     /* 3rd bit set in method: request method has body. See lwan.h,
      * definition of FOR_EACH_REQUEST_METHOD() for more info. */
     return lwan_request_get_method(request) & (1 << 3);
+}
+
+static enum lwan_http_status last_default_response(struct lwan_request *request,
+                                                   enum lwan_http_status status)
+{
+    /* Force the connection to close once a response is sent
+     * instead of wasting time allocating and/or reading an
+     * unexpected body.  */
+    request->conn->flags &= ~CONN_IS_KEEP_ALIVE;
+    return status;
 }
 
 static enum lwan_http_status
@@ -1721,18 +1731,8 @@ maybe_read_body_data(const struct lwan_url_map *url_map,
             return (enum lwan_http_status)status;
     }
 
-    /* Instead of trying to read the body here, which will require
-     * us to allocate and read potentially a lot of bytes, force
-     * this connection to be closed as soon as we send a "not allowed"
-     * response.  */
-    request->conn->flags &= ~CONN_IS_KEEP_ALIVE;
-
-    if (status < 0) {
-        status = -status;
-        return (enum lwan_http_status)status;
-    }
-
-    return HTTP_NOT_ALLOWED;
+    status = (status < 0) ? -status : HTTP_NOT_ALLOWED;
+    return last_default_response(request, (enum lwan_http_status)status);
 }
 
 static enum lwan_http_status prepare_for_response(const struct lwan_url_map *url_map,
@@ -1750,8 +1750,11 @@ static enum lwan_http_status prepare_for_response(const struct lwan_url_map *url
             return HTTP_NOT_AUTHORIZED;
     }
 
-    if (UNLIKELY(request_has_body(request)))
+    if (UNLIKELY(method_allows_body(request)))
         return maybe_read_body_data(url_map, request);
+
+    if (UNLIKELY(!!request->helper->content_length.len))
+        return last_default_response(request, HTTP_NOT_ALLOWED);
 
     return HTTP_OK;
 }
