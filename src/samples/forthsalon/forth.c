@@ -673,8 +673,6 @@ oom:
               replace_op(ctx, &last[0], " fma", 0))                            \
     FUSE_RULE(1, streq(b->name, "-") && is_op(ctx, &last[0], "*"),             \
               replace_op(ctx, &last[0], " fms", 0))                            \
-    FUSE_RULE(1, streq(b->name, "dup") && is_op(ctx, &last[0], "dup"),         \
-              replace_op(ctx, &last[0], " dupdup", 0))                         \
     FUSE_RULE(1, streq(b->name, "swap") && is_op(ctx, &last[0], "-rot"),       \
               replace_op(ctx, &last[0], " -rotswap", 0))                       \
     FUSE_RULE(1, streq(b->name, "swap") && is_op(ctx, &last[0], ">="),         \
@@ -2210,16 +2208,6 @@ BUILTIN("!", 0, 2)
 BUILTIN("dup", 2, 1)
 {
     double v = POP_D();
-    PUSH_D(v);
-    PUSH_D(v);
-    NEXT();
-}
-
-BUILTIN(" dupdup", 4, 1)
-{
-    double v = POP_D();
-    PUSH_D(v);
-    PUSH_D(v);
     PUSH_D(v);
     PUSH_D(v);
     NEXT();
