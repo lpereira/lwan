@@ -1373,6 +1373,11 @@ static void create_thread(struct lwan *l, struct lwan_thread *thread)
 static bool read_cpu_topology(struct lwan *l, uint32_t siblings[])
 {
     char path[PATH_MAX];
+    enum {
+        UNKNOWN,
+        NO_SMT,
+        SMT,
+    } smt = UNKNOWN;
 
     for (uint32_t i = 0; i < l->available_cpus; i++)
         siblings[i] = 0xbebacafe;
@@ -1396,6 +1401,7 @@ static bool read_cpu_topology(struct lwan *l, uint32_t siblings[])
         switch (fscanf(sib, "%u%c%u", &id, &separator, &sibling)) {
         case 2: /* No SMT */
             siblings[i] = id;
+            smt = NO_SMT;
             break;
         case 3: /* SMT */
             if (!(separator == ',' || separator == '-')) {
@@ -1405,6 +1411,7 @@ static bool read_cpu_topology(struct lwan *l, uint32_t siblings[])
             }
 
             siblings[i] = sibling;
+            smt = SMT;
             break;
         default:
             lwan_log_critical("%s has invalid format", path);
@@ -1448,20 +1455,36 @@ static bool read_cpu_topology(struct lwan *l, uint32_t siblings[])
         unsigned int sibling = siblings[i];
 
         if (counts[sibling] == 0) {
-            lwan_log_warning("CPU core %d has no siblings! Are all CPU cores enabled?", i);
+            lwan_log_warning(
+                "CPU core %d has no siblings! Are all CPU cores enabled?", i);
             anomaly = true;
             break;
         }
 
-        if (counts[sibling] > 2) {
-            lwan_log_warning("CPU core %d has more siblings than expected", i);
+        if (counts[sibling] != 2) {
+            lwan_log_warning(
+                "CPU core %d has more %d siblings when 2 was expected", i,
+                counts[sibling]);
             anomaly = true;
             break;
         }
     }
     free(counts);
     if (anomaly) {
-        lwan_log_warning("Please file an issue on https://github.com/lpereira/lwan with:");
+        switch (smt) {
+        case UNKNOWN:
+            lwan_log_debug("CPU topology is of an unknown type");
+            break;
+        case SMT:
+            lwan_log_debug("CPU topology is SMT");
+            break;
+        case NO_SMT:
+            lwan_log_debug("CPU topology is *not* SMT");
+            break;
+        }
+
+        lwan_log_warning(
+            "Please file an issue on https://github.com/lpereira/lwan with:");
         lwan_log_warning("   - Output of `lstopo`");
         lwan_log_warning("   - Output of `lscpu`");
         lwan_log_warning("   - Linux kernel version, container runtime, etc.");
